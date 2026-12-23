@@ -1,0 +1,15 @@
+# Host NGINX terminates TLS. Use with compose.yaml and .env.
+services:
+  caddy:
+    profiles: [standalone-only]
+    environment: !reset {}
+  signal:
+    ports:
+      - "127.0.0.1:${SIGNAL_PORT:?Set SIGNAL_PORT}:8080"
+networks:
+  proxy:
+    ipam:
+      config: !override
+        - subnet: ${OPENREMOTE_PROXY_PREFIX:-172.29.247}.0/28
+          gateway: ${OPENREMOTE_PROXY_PREFIX:-172.29.247}.2
+          ip_range: ${OPENREMOTE_PROXY_PREFIX:-172.29.247}.8/29

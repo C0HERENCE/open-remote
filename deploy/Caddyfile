@@ -3,6 +3,10 @@
 # See LICENSE and NOTICE (GPLv3 section 7(b) attribution). No warranty.
 # Third-party materials retain their own licenses. See THIRD_PARTY.md.
 
+{
+    https_port {$HTTPS_PORT:443}
+}
+
 {$PUBLIC_DOMAIN} {
     reverse_proxy signal:8080 {
         header_up X-Real-IP {remote_host}

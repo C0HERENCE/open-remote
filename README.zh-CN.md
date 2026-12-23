@@ -159,13 +159,15 @@ docker run --rm open-remote generate-secret
 docker compose up -d --build
 ```
 
-在防火墙中放行以下端口：
+在 `deploy/.env` 中自定义端口，并在安全组和防火墙放行对应端口。下表为默认值。
 
 | 端口 | 协议 | 用途 |
 | --- | --- | --- |
-| 80、443 | TCP | HTTPS 和证书 |
-| 3478 | TCP 和 UDP | STUN / TURN |
-| 49160–49259 | UDP | 中继流量 |
+| `HTTP_PORT` 80、`HTTPS_PORT` 443 | TCP | HTTPS 和证书 |
+| `TURN_PORT` 3478 | TCP 和 UDP | STUN / TURN |
+| `RELAY_MIN_PORT`–`RELAY_MAX_PORT` 49160–49259 | UDP | 中继流量 |
+
+域名变量只填域名。若使用非标准 HTTPS 端口，请在客户端地址中注明。Caddy 默认自动签发和续期证书需要公网 TCP 80 或 443 至少一个能到达对应的验证端口。缩小 UDP 范围会减少可同时分配的中继端口，范围内不要包含 `TURN_PORT`。
 
 管理后台地址为 `https://<你的域名>/admin`。请在 `OPENREMOTE_ADMIN_EMAILS` 中填写管理员邮箱。管理员需要先在应用里开启两步验证。
 
@@ -174,6 +176,19 @@ docker compose up -d --build
 服务器会记录登录和连接的来源 IP，审计记录默认保留 90 天。如果你为其他人提供服务，请事先告知。
 
 账号设备的壁纸缩略图上传默认关闭。管理员在告知用户并取得授权后，可在 `/admin` →「配置」中开启。关闭后，服务器忽略新上传，已有缩略图仍可读取或删除。客户端只有在服务器明确允许时才会为账号上传读取壁纸。局域网配对设备之间的缩略图共享独立于此设置。
+
+### 可选的 NGINX 反向代理
+
+如果已有 NGINX 处理 HTTPS，请在 `deploy` 目录执行以下命令，替代上面的独立启动命令。先在 `.env` 中将 `SIGNAL_PORT` 设为本机空闲端口。覆盖配置会停用 Caddy，仅在回环地址发布信令服务。TURN 和中继端口仍需单独放行。
+
+```sh
+cp -n open-remote.nginx.conf.template open-remote.nginx.conf
+docker compose -f compose.yaml -f compose.nginx.yaml up -d --build
+```
+
+编辑模板的本地副本。将所有 `__SIGNAL_PORT__` 替换为 `.env` 中的端口，将所有 `__PREFIX__` 替换为自定义路径，不含首尾斜杠。每段可用英文字母、数字、下划线和短横线。在 HTTPS 的 `server` 块中引入该文件。NGINX 需包含 `http_sub_module` 模块。执行 `nginx -t` 检查通过后再重载。
+
+在原生客户端填写包含前缀的完整 HTTPS 地址，管理后台地址在其后追加 `/admin`。模板支持内置管理和扫码授权页面，不包含可选的 Flutter 网页客户端。
 
 ### 可选的网页客户端
 

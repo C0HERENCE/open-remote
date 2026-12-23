@@ -159,13 +159,15 @@ Edit `.env` with your domains, public IP address, the two secrets, and SMTP sett
 docker compose up -d --build
 ```
 
-Open these ports in your firewall:
+Configure ports in `deploy/.env` and allow the selected ports in your cloud security group and firewall. Defaults are shown below.
 
 | Port | Protocol | Used for |
 | --- | --- | --- |
-| 80, 443 | TCP | HTTPS and certificates |
-| 3478 | TCP and UDP | STUN / TURN |
-| 49160–49259 | UDP | Relayed traffic |
+| `HTTP_PORT` 80, `HTTPS_PORT` 443 | TCP | HTTPS and certificates |
+| `TURN_PORT` 3478 | TCP and UDP | STUN / TURN |
+| `RELAY_MIN_PORT`–`RELAY_MAX_PORT` 49160–49259 | UDP | Relayed traffic |
+
+Keep port numbers out of domain variables. Include any nonstandard HTTPS port in the client URL. For automatic certificate issuance and renewal, route public TCP 80 or 443 to the corresponding Caddy challenge listener. Smaller UDP ranges limit simultaneous relay allocations. Exclude `TURN_PORT` from the range.
 
 The admin console is at `https://<your-domain>/admin`. List administrator emails in `OPENREMOTE_ADMIN_EMAILS`. Administrators must turn on two-step verification in the app first.
 
@@ -174,6 +176,19 @@ Upgrading from an older server? Settings now use the `OPENREMOTE_` prefix and th
 The server records source IP addresses for sign-ins and connections. Audit records are kept for 90 days by default. Tell your users about this if you run a server for other people.
 
 Account wallpaper thumbnail uploads are off by default. Administrators can enable them under Settings in `/admin` after informing users and obtaining consent. When disabled, the server ignores new uploads. Existing thumbnails can still be viewed or deleted. The client only reads wallpaper for account uploads when the server explicitly allows it. Thumbnail sharing between paired LAN devices is independent of this setting.
+
+### Optional NGINX reverse proxy
+
+If NGINX already handles HTTPS, use the following commands in `deploy` instead of the standalone startup command. Set `SIGNAL_PORT` in `.env` to a free local port. The override disables Caddy and publishes the signaling service on loopback only. TURN and relay ports still need direct network access.
+
+```sh
+cp -n open-remote.nginx.conf.template open-remote.nginx.conf
+docker compose -f compose.yaml -f compose.nginx.yaml up -d --build
+```
+
+Edit the local copy of the template. Replace every `__SIGNAL_PORT__` with the port from `.env` and every `__PREFIX__` with your path, without leading or trailing slashes. Use letters A–Z, a–z, digits, underscores or hyphens in each segment. Include the file in the HTTPS `server` block. NGINX needs the `http_sub_module` module. Run `nginx -t` before reloading.
+
+Enter the full HTTPS URL including the prefix in the native client. Append `/admin` for the console. This template supports the built-in admin and QR authorization pages. It does not cover the optional Flutter web client.
 
 ### Optional web client
 

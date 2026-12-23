@@ -47,7 +47,7 @@ class PresenceConnection {
 
   Future<void> _run() async {
     var delay = const Duration(milliseconds: 500);
-    final url = _origin.replace(scheme: _origin.scheme == 'https' ? 'wss' : 'ws', path: '/api/account/presence');
+    final url = _origin.replace(scheme: _origin.scheme == 'https' ? 'wss' : 'ws', path: '${_origin.path}/api/account/presence');
     final http = HttpClient()
       ..findProxy = (uri) => resolveHttpProxy(uri, _isPrivateHost, _proxy);
     while (!_closed) {

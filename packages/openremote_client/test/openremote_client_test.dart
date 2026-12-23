@@ -24,6 +24,12 @@ http.Response _json(Object body, [int status = 200]) => http.Response(
 );
 
 void main() {
+  test('keeps the OpenRemote proxy prefix without a trailing slash', () {
+    const base = 'https://example.com/team/a_b/dev-1';
+    expect(OpenRemoteClient.normalizeServer('$base/').toString(), base);
+    expect(OpenRemoteClient.normalizeServer(base).toString(), base);
+  });
+
   group('server address', () {
     test('bare host means https', () {
       expect(
@@ -45,7 +51,7 @@ void main() {
         throwsA(isA<ORClientFailure>()),
       );
       expect(
-        () => OpenRemoteClient.normalizeServer('https://example.com/path'),
+        () => OpenRemoteClient.normalizeServer('https://example.com/bad//path'),
         throwsA(isA<ORClientFailure>()),
       );
       expect(

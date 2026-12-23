@@ -14,9 +14,9 @@ services:
       - -account-dir=/var/lib/open-remote/accounts
       - -disable-relay=${DISABLE_RELAY:-false}
       - -relay-video-kbps=${RELAY_VIDEO_KBPS:-0}
-      - -stun-url=stun:${TURN_DOMAIN:?Set TURN_DOMAIN}:3478
-      - -turn-url=turn:${TURN_DOMAIN}:3478?transport=udp
-      - -turn-tcp-url=turn:${TURN_DOMAIN}:3478?transport=tcp
+      - -stun-url=stun:${TURN_DOMAIN:?Set TURN_DOMAIN}:${TURN_PORT:-3478}
+      - -turn-url=turn:${TURN_DOMAIN}:${TURN_PORT:-3478}?transport=udp
+      - -turn-tcp-url=turn:${TURN_DOMAIN}:${TURN_PORT:-3478}?transport=tcp
     environment:
       OPENREMOTE_HOST_KEY: ${OPENREMOTE_HOST_KEY:?Set OPENREMOTE_HOST_KEY}
       OPENREMOTE_TURN_SECRET: ${OPENREMOTE_TURN_SECRET:?Set OPENREMOTE_TURN_SECRET}
@@ -34,16 +34,18 @@ services:
     build: ..
     command:
       - relay
-      - -listen=0.0.0.0:3478
+      - -listen=0.0.0.0:${TURN_PORT:-3478}
       - -relay-bind=0.0.0.0
       - -public-ip=${TURN_PUBLIC_IP:?Set TURN_PUBLIC_IP}
+      - -min-port=${RELAY_MIN_PORT:-49160}
+      - -max-port=${RELAY_MAX_PORT:-49259}
       - -tcp
     environment:
       OPENREMOTE_TURN_SECRET: ${OPENREMOTE_TURN_SECRET:?Set OPENREMOTE_TURN_SECRET}
     ports:
-      - "3478:3478/udp"
-      - "3478:3478/tcp"
-      - "49160-49259:49160-49259/udp"
+      - "${TURN_PORT:-3478}:${TURN_PORT:-3478}/udp"
+      - "${TURN_PORT:-3478}:${TURN_PORT:-3478}/tcp"
+      - "${RELAY_MIN_PORT:-49160}-${RELAY_MAX_PORT:-49259}:${RELAY_MIN_PORT:-49160}-${RELAY_MAX_PORT:-49259}/udp"
     restart: unless-stopped
   caddy:
     networks:
@@ -51,14 +53,15 @@ services:
         ipv4_address: ${OPENREMOTE_PROXY_PREFIX:-172.29.247}.2
     image: caddy:2-alpine
     environment:
+      HTTPS_PORT: "${HTTPS_PORT:-443}"
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
     restart: unless-stopped
 networks:
   proxy:

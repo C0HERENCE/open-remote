@@ -32,7 +32,7 @@ class PresenceConnection {
 
   void _connect() {
     if (_closed) return;
-    final url = _origin.replace(scheme: _origin.scheme == 'https' ? 'wss' : 'ws', path: '/api/account/events');
+    final url = _origin.replace(scheme: _origin.scheme == 'https' ? 'wss' : 'ws', path: '${_origin.path}/api/account/events');
     final socket = web.WebSocket(url.toString());
     _socket = socket;
     var ready = false;

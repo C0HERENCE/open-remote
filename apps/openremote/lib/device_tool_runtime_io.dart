@@ -318,7 +318,7 @@ class _ToolStream {
     final origin = Uri.parse(session.server);
     final url = origin.replace(
       scheme: origin.scheme == 'https' ? 'wss' : 'ws',
-      path: '/api/account/tools/$route/$id',
+      path: '${origin.path}/api/account/tools/$route/$id',
     );
     final http = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)

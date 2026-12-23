@@ -466,7 +466,7 @@ class QrScan {
         !uri.hasAuthority ||
         uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
-        uri.path != '/authorize' ||
+        !uri.path.endsWith('/authorize') ||
         (uri.scheme != 'https' && uri.scheme != 'http')) {
       return null;
     }
@@ -475,7 +475,9 @@ class QrScan {
     final code = fragment.substring(5);
     if (!_qrCodePattern.hasMatch(code)) return null;
     try {
-      final origin = OpenRemoteClient.normalizeServer('${uri.scheme}://${uri.authority}');
+      final origin = OpenRemoteClient.normalizeServer(
+        '${uri.scheme}://${uri.authority}${uri.path.substring(0, uri.path.length - '/authorize'.length)}',
+      );
       return QrScan(origin, code);
     } on ORClientFailure {
       return null;

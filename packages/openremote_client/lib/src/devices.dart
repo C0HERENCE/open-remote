@@ -390,7 +390,7 @@ mixin _OpenRemoteDevicesMixin on _OpenRemoteClientBase {
     final request =
         http.Request(
             'PUT',
-            origin.replace(path: '/api/account/devices/$id/wallpaper'),
+            origin.replace(path: '${origin.path}/api/account/devices/$id/wallpaper'),
           )
           ..followRedirects = false
           ..headers['Authorization'] = 'Bearer $token'

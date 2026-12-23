@@ -226,7 +226,7 @@ func (r *presenceRuntime) forwardStream(ctx context.Context, streamID string, po
 	} else {
 		u.Scheme = "ws"
 	}
-	u.Path = "/api/account/tools/streams/" + url.PathEscape(streamID)
+	u.Path = strings.TrimSuffix(u.Path, "/") + "/api/account/tools/streams/" + url.PathEscape(streamID)
 
 	dialCtx, stopDial := context.WithTimeout(ctx, 8*time.Second)
 	ws, _, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{

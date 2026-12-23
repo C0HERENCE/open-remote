@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,10 +27,12 @@ import (
 	"github.com/pepedd864/open-remote/internal/signal/proto"
 )
 
+var serverPrefix = regexp.MustCompile(`^(/[A-Za-z0-9_-]+)*/?$`)
+
 // Endpoint accepts an HTTPS origin, or HTTP on literal loopback or LAN for development.
 func Endpoint(origin, role string) (string, error) {
 	u, err := url.Parse(origin)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || !serverPrefix.MatchString(u.EscapedPath()) {
 		return "", fmt.Errorf("服务器地址必须是 HTTPS 站点地址")
 	}
 	if u.Scheme == "https" {
@@ -42,7 +45,7 @@ func Endpoint(origin, role string) (string, error) {
 	if role != "host" && role != "controller" && role != "account/host" && role != "account/terminal" && role != "account/files" && role != "account/display" && role != "account/presence" && role != "account/events" {
 		return "", fmt.Errorf("无效的连接角色")
 	}
-	u.Path = "/api/" + role
+	u.Path = strings.TrimSuffix(u.Path, "/") + "/api/" + role
 	return u.String(), nil
 }
 

@@ -142,7 +142,7 @@ class _SettingsTabContent extends StatelessWidget {
     if (raw.isEmpty) return s.serverUnset;
     final uri = Uri.tryParse(raw);
     return uri != null && uri.host.isNotEmpty
-        ? uri.host + (uri.hasPort ? ':${uri.port}' : '')
+        ? uri.host + (uri.hasPort ? ':${uri.port}' : '') + uri.path
         : raw;
   }
 

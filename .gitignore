@@ -16,3 +16,6 @@ __pycache__/
 packages/openremote_ui/assets/fonts/*.ttf
 packages/openremote_native/ios/openremote_native/OpenRemoteViewerCore.xcframework/
 packages/openremote_native/android/src/main/jniLibs/
+
+# Local reverse proxy configuration
+/deploy/open-remote.nginx.conf
