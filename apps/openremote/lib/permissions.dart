@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_native/openremote_native.dart';
 import 'package:openremote_ui/openremote_ui.dart';
@@ -403,12 +404,12 @@ const _installSpinner = SizedBox(
 
 /// Windows service and virtual display state for [HostPermissionRows].
 mixin _HostServiceRows<T extends StatefulWidget> on State<T> {
-  ({bool installed, bool running, bool virtualDisplay, bool needsUpdate})?
+  ({bool installed, bool running, bool virtualDisplay, bool needsUpdate, bool pathChanged})?
   _service;
 
   /// What is being installed ('service', 'vdd'), and what failed.
   String? _installing;
-  final _failed = <String>{};
+  final _failed = <String, ({String code, int? number})>{};
 
   bool get serviceReady => switch (_service) {
     final service? =>
@@ -429,12 +430,21 @@ mixin _HostServiceRows<T extends StatefulWidget> on State<T> {
       _installing = what;
       _failed.remove(what);
     });
-    final ok = await ORRemote.installHostService(virtualDisplay: what == 'vdd');
+    ({String code, int? number})? failure;
+    try {
+      final ok = await ORRemote.installHostService(virtualDisplay: what == 'vdd');
+      if (!ok) failure = (code: 'unknown', number: null);
+    } on PlatformException catch (error) {
+      failure = (code: error.code, number: int.tryParse(error.message ?? ''));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _installing = null;
+          if (failure case final issue?) _failed[what] = issue;
+        });
+      }
+    }
     if (!mounted) return;
-    setState(() {
-      _installing = null;
-      if (!ok) _failed.add(what);
-    });
     await refreshService();
   }
 
@@ -460,8 +470,10 @@ mixin _HostServiceRows<T extends StatefulWidget> on State<T> {
       ORListRow(
         icon: Icons.lock_person_outlined,
         title: s.secureDesktop,
-        subtitle: _failed.contains('service')
-            ? s.installFailed
+        subtitle: !serviceReady && _failed['service'] != null
+            ? s.hostInstallError(_failed['service']!)
+            : service.pathChanged
+            ? s.servicePathChanged
             : s.secureDesktopHint,
         trailing: trailing(
           'service',
@@ -472,8 +484,8 @@ mixin _HostServiceRows<T extends StatefulWidget> on State<T> {
       ORListRow(
         icon: Icons.add_to_queue_outlined,
         title: s.virtualDisplayDriver,
-        subtitle: _failed.contains('vdd')
-            ? s.installFailed
+        subtitle: !service.virtualDisplay && _failed['vdd'] != null
+            ? s.hostInstallError(_failed['vdd']!)
             : s.virtualDisplayDriverHint,
         // The service above turns it on and off.
         trailing: trailing(

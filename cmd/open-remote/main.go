@@ -204,6 +204,9 @@ func main() {
 		logging.Event("error")
 		logging.Flush()
 		log.Print(err)
+		if command == "service" && len(args) > 0 && (args[0] == "install" || args[0] == "vdd-install") {
+			os.Exit(winsvc.InstallExitCode(err))
+		}
 		os.Exit(1)
 	}
 }

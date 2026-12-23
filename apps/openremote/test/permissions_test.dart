@@ -123,6 +123,8 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     SharedPreferences.setMockInitialValues({});
     var installed = false, vdd = false, mic = false, approve = false;
+    var pathChanged = false;
+    String? failure;
     final installs = <bool>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_remoteChannel, (call) async {
@@ -139,7 +141,8 @@ void main() {
             'supported': true,
             'installed': installed,
             'running': installed,
-            'needsUpdate': false,
+            'needsUpdate': pathChanged,
+            'pathChanged': pathChanged,
             'virtualDisplay': vdd,
           };
         case 'hostMicrophoneSetupIssue':
@@ -150,6 +153,9 @@ void main() {
         case 'installHostService':
           final display = (call.arguments as Map)['virtualDisplay'] == true;
           installs.add(display);
+          if (failure != null) {
+            throw PlatformException(code: failure, message: '5');
+          }
           if (approve) display ? vdd = true : installed = true;
           return approve;
       }
@@ -188,9 +194,42 @@ void main() {
     approve = true;
     await tester.tap(find.text('安装').first);
     await tester.pumpAndSettle();
+    expect(find.text('立即更新'), findsNothing);
+    pathChanged = true;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('另一目录'), findsOneWidget);
+    failure = 'cancelled';
+    await tester.tap(find.text('立即更新'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已取消 Windows'), findsOneWidget);
+    pathChanged = false;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已取消 Windows'), findsNothing);
+    for (final entry in {
+      'vdd_conflict': 'MttVDD',
+      'access_denied': '拒绝访问',
+      'files_missing': '找不到安装文件',
+      'helper_missing': '缺少 open-remote.exe',
+      'timeout': '等待超时',
+      'status_failed': '无法获取安装结果',
+      'launch_failed': '无法启动安装程序',
+      'install_failed': '安装程序返回错误。 (5)',
+    }.entries) {
+      failure = entry.key;
+      await tester.tap(find.text('安装').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(entry.value), findsOneWidget);
+      expect(installs.last, isTrue);
+      expect(vdd, isFalse);
+    }
+    failure = null;
     await tester.tap(find.text('安装').first);
     await tester.pumpAndSettle();
-    expect(installs, [false, false, true]);
+    expect(installs.take(3), [false, false, false]);
+    expect(vdd, isTrue);
+    expect(find.textContaining('安装程序返回错误'), findsNothing);
     // The remote microphone is offered in the same dialog.
     expect(find.text('远程麦克风'), findsOneWidget);
     await tester.ensureVisible(find.text('安装'));

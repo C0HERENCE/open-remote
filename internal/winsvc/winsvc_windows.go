@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,6 +85,25 @@ func Main(ctx context.Context, args []string) error {
 		return serve(ctx)
 	}
 	return fmt.Errorf("unknown service command %q", args[0])
+}
+
+// InstallExitCode reports a bounded reason to the desktop UI without exposing
+// paths or raw system messages. Keep in sync with remote_channel.cpp.
+func InstallExitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errForeignVDD):
+		return 10
+	case errors.Is(err, windows.ERROR_CANCELLED):
+		return 11
+	case errors.Is(err, os.ErrPermission):
+		return 12
+	case errors.Is(err, os.ErrNotExist):
+		return 13
+	default:
+		return 1
+	}
 }
 
 func install() error {

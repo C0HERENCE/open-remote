@@ -924,6 +924,30 @@ class S {
     'With the system service, sessions can see and control the lock screen, sign-in screen and UAC prompts',
   );
   String get install => _t('安装', 'Install');
+  String get servicePathChanged => _t(
+    '服务指向另一目录。更新后将使用当前目录的程序。',
+    'The service uses another folder. Updating switches it to this copy.',
+  );
+
+  String hostInstallError(({String code, int? number}) issue) {
+    final detail = switch (issue.code) {
+      'vdd_conflict' => _t(
+        '其他软件已安装 MttVDD，禁用后仍会冲突。原驱动未改动。',
+        'Another app owns MttVDD, even if disabled. Its driver was left unchanged.',
+      ),
+      'cancelled' => _t('已取消 Windows 安装确认。', 'Windows installation prompt cancelled.'),
+      'access_denied' => _t('Windows 拒绝访问，请检查权限。', 'Access denied. Check permissions.'),
+      'helper_missing' => _t('缺少 open-remote.exe，请完整解压。', 'Missing open-remote.exe. Extract the full package.'),
+      'files_missing' => _t('找不到安装文件，请检查解压目录。', 'Installation file missing. Check the extracted folder.'),
+      'timeout' => _t('等待超时，安装可能仍在进行。', 'Timed out. Installation may still be running.'),
+      'status_failed' => _t('无法获取安装结果。', 'Could not read installer status.'),
+      'launch_failed' => _t('Windows 无法启动安装程序。', 'Windows could not start the installer.'),
+      'install_failed' => _t('安装程序返回错误。', 'Installer returned an error.'),
+      _ => installFailed,
+    };
+    return issue.number == null ? detail : '$detail (${issue.number})';
+  }
+
   String get installFailed =>
       _t('未安装（已取消或失败）', 'Not installed (cancelled or failed)');
   String get screenRecording => _t('屏幕录制', 'Screen Recording');

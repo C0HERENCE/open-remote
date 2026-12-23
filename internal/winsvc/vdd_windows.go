@@ -41,6 +41,8 @@ const (
 	vddRecordKey = `SOFTWARE\OpenRemote\VirtualDisplay`
 )
 
+var errForeignVDD = errors.New("another program already owns the Virtual Display Driver (MttVDD)")
+
 var (
 	setupapi                              = windows.NewLazySystemDLL("setupapi.dll")
 	newdev                                = windows.NewLazySystemDLL("newdev.dll")
@@ -254,10 +256,10 @@ func foreignVDD() bool {
 // (administrator). The device ends up disabled.
 func installVDD(inf string) error {
 	if _, err := os.Stat(inf); err != nil {
-		return fmt.Errorf("%s is missing", inf)
+		return fmt.Errorf("%s is missing: %w", inf, err)
 	}
 	if foreignVDD() {
-		return errors.New("another program's Virtual Display Driver is installed; OpenRemote leaves it alone")
+		return errForeignVDD
 	}
 	if err := writeVDDSettings(1920, 1080, 1, nil); err != nil {
 		return err
@@ -296,12 +298,16 @@ func installVDD(inf string) error {
 		}
 		return fmt.Errorf("install the driver (declined?): %w", err)
 	}
-	if rk, _, err := registry.CreateKey(registry.LOCAL_MACHINE, vddRecordKey, registry.SET_VALUE); err == nil {
-		rk.SetStringValue("Instance", vddInstance)
+	rk, _, err := registry.CreateKey(registry.LOCAL_MACHINE, vddRecordKey, registry.SET_VALUE)
+	if err == nil {
+		err = rk.SetStringValue("Instance", vddInstance)
 		rk.Close()
 	}
-	// Off until a session wants it.
-	return SetVirtualDisplay(false, 0, 0)
+	if err != nil {
+		err = fmt.Errorf("record virtual display instance: %w", err)
+	}
+	// Still turn the new display off if recording its instance failed.
+	return errors.Join(err, SetVirtualDisplay(false, 0, 0))
 }
 
 func removeVDDDevice() error {

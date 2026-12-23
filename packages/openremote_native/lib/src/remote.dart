@@ -190,7 +190,7 @@ abstract final class ORRemote {
   /// Windows: the OpenRemote service, which lets sessions see and control the
   /// lock screen, the sign-in screen and UAC prompts, and whether its
   /// virtual display driver is installed ([virtualDisplay]). Null elsewhere.
-  static Future<({bool installed, bool running, bool virtualDisplay, bool needsUpdate})?>
+  static Future<({bool installed, bool running, bool virtualDisplay, bool needsUpdate, bool pathChanged})?>
   hostService() async {
     if (!supported || defaultTargetPlatform != TargetPlatform.windows) {
       return null;
@@ -203,6 +203,7 @@ abstract final class ORRemote {
         running: m?['running'] == true,
         virtualDisplay: m?['virtualDisplay'] == true,
         needsUpdate: m?['needsUpdate'] == true,
+        pathChanged: m?['pathChanged'] == true,
       );
     } on MissingPluginException {
       return null;

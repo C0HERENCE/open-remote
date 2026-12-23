@@ -11,3 +11,11 @@ import "context"
 
 // Main handles `open-remote service <install|uninstall|run>`.
 func Main(ctx context.Context, args []string) error { return ErrUnsupported }
+
+// InstallExitCode preserves the normal CLI failure status on other platforms.
+func InstallExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	return 1
+}
