@@ -14,10 +14,10 @@ import (
 
 var unsupported = errors.New("unsupported update platform")
 
-func installationRoot(string) (string, error)                   { return "", unsupported }
-func preflight(string) error                                    { return unsupported }
-func validate(string, string, string) error                     { return unsupported }
-func waitForExit(context.Context, int) error                    { return unsupported }
-func replace(string, string, func() error) error                { return unsupported }
-func relaunch(string, string, bool) error                       { return unsupported }
+func installationRoot(string) (string, error)                      { return "", unsupported }
+func preflight(string) error                                       { return unsupported }
+func validate(string, string, string) error                        { return unsupported }
+func waitForExit(context.Context, int) error                       { return unsupported }
+func replace(string, string, func() error) error                   { return unsupported }
+func relaunch(string, string, bool) error                          { return unsupported }
 func relaunchAfterExit(context.Context, string, int, string) error { return unsupported }

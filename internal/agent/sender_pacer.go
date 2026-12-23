@@ -208,6 +208,7 @@ func (p *senderPacer) writeAt(now time.Time, header *rtp.Header, payload []byte,
 	var queue *list.List
 	switch {
 	case !original:
+		// strategy: T12
 		packet.deadline = p.repairDeadline(now, stream, seq)
 		switch {
 		case packet.deadline.IsZero():
@@ -416,6 +417,7 @@ func (p *senderPacer) finishVideo(now time.Time, ok bool) bool {
 		return false
 	}
 	au.micro = au.micro && p.canMicroPace(now)
+	// strategy: T5
 	capacity := p.frameCapacity(au)
 	au.recovery = au.idr && au.cost > capacity && p.canRecover(au.slot)
 	if au.recovery {
@@ -636,6 +638,7 @@ func (au *senderAU) packetDelay(now time.Time, p *senderPacer) time.Duration {
 		au.firstOut = now
 		speed := max(4*int64(p.demandBps), 2*int64(p.ackBps))
 		span := time.Duration(int64(au.cost) * 8 * int64(time.Second) / speed)
+		// strategy: T1
 		if p.direct && p.wifi.Load() && !au.idr && !au.recovery && p.demandBps > 0 {
 			// Leave room for the final socket write and timer jitter. Recovery
 			// pictures retain their old deadline and large-frame burst cap.
@@ -653,6 +656,7 @@ func (au *senderAU) packetDelay(now time.Time, p *senderPacer) time.Duration {
 			// The serial socket writes already pace ordinary LAN pictures.
 			// Keep a size-dependent floor on the target rate, but do not
 			// speed up recovery pictures or large bursts.
+			// strategy: T3
 			if p.fastWindows && !au.idr && !au.recovery {
 				span = min(span, time.Duration(int64(au.cost)*8*int64(time.Second)/senderMicroMinBurstBps))
 			}
@@ -731,6 +735,7 @@ func (p *senderPacer) takeAt(now time.Time, retry *time.Duration) (senderPacket,
 		// token pacing until the queue empties. Recheck service at the
 		// head, keeping the admission limits and FIFO order unchanged.
 		// Once started, a frame can lose permission but never regain it.
+		// strategy: T4
 		au.micro = (!au.started || au.micro) && p.directService(now)
 		if au.micro {
 			if delay := au.packetDelay(now, p); delay > 0 {

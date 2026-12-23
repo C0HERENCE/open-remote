@@ -480,6 +480,8 @@ class SessionWindowShellState extends State<SessionWindowShell> {
             ),
           if (cover != null || shared.isLive)
             Positioned.fill(
+              // Siblings above come and go while connecting.
+              key: const ValueKey('session-connection-cover'),
               top: showTitleBar ? 46 : 0,
               child: cover is ReconnectOverlay
                   ? cover

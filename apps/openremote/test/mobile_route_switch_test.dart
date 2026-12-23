@@ -205,7 +205,7 @@ void main() {
     void retained(int id, {bool hint = false}) {
       directPicture();
       expect(find.byWidgetPredicate((w) => w is Texture && w.textureId == id), findsOneWidget);
-      expect(find.text('重新连接中…'), hint ? findsOneWidget : findsNothing);
+      expect(find.text('Reconnecting…'), hint ? findsOneWidget : findsNothing);
       expect(find.text('Reconnect'), findsNothing);
     }
 
@@ -215,9 +215,9 @@ void main() {
     retained(11);
     await event(11, {'kind': 'state', 'state': 'connected'});
     directPicture();
-    expect(find.text('重新连接中…'), findsNothing);
+    expect(find.text('Reconnecting…'), findsNothing);
     await tester.pumpAndSettle();
-    expect(find.text('重新连接中…'), findsNothing);
+    expect(find.text('Reconnecting…'), findsNothing);
     await event(11, {'kind': 'error', 'errorCode': 'session_rejoin'});
     await event(11, {'kind': 'ended'});
     await tester.pump();
@@ -233,15 +233,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 90));
     retained(11, hint: true);
     final fade = tester.widget<Opacity>(find.ancestor(
-      of: find.text('重新连接中…'), matching: find.byType(Opacity),
+      of: find.text('Reconnecting…'), matching: find.byType(Opacity),
     ).first);
     expect(fade.opacity, inExclusiveRange(0, 1));
     await event(12, {'kind': 'video-size', 'width': 1920, 'height': 1080});
     directPicture();
     expect(tester.element(find.byKey(const ValueKey('picture-true'))), same(entrance));
-    expect(find.text('重新连接中…'), findsNothing);
+    expect(find.text('Reconnecting…'), findsNothing);
     await tester.pumpAndSettle();
-    expect(find.text('重新连接中…'), findsNothing);
+    expect(find.text('Reconnecting…'), findsNothing);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);

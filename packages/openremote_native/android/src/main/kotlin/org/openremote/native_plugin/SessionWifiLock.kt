@@ -20,6 +20,7 @@ internal class SessionWifiLock(context: Context) {
         if (active == (lock != null)) return
         try {
             if (active) {
+                // strategy: S7
                 val wifi = app.getSystemService(WifiManager::class.java) ?: return
                 val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     WifiManager.WIFI_MODE_FULL_LOW_LATENCY

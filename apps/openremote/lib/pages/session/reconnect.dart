@@ -9,6 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openremote_native/openremote_native.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 
+import '../../strings.dart';
+import 'session_hint.dart';
+import 'session_multiscreen.dart';
+
 /// One deadline spans ICE recovery, DNS failures and replacement viewers.
 /// Receiving waiting/accepted must not renew the connection budget.
 class ReconnectWindow {
@@ -102,7 +106,7 @@ String _hostFailure(String raw) {
   if (has('No interactive desktop')) return '被控端没有可用的桌面，请先在电脑上登录';
   if (has('still closing')) return '被控端的上一次远程连接还没有完全结束，请稍后重试';
   if (has('snapshot or restore')) return '被控端无法读取显示器布局';
-  if (has('desktop helper')) return '被控端的系统服务已断开，请重试';
+  if (has('desktop helper')) return '被控端的系统助手已断开，请重试';
   if (has('permission-screen')) return '被控端没有录屏权限，请在电脑上允许';
   if (has('encoder|编码')) return '被控端无法启动视频编码器';
   if (has('capture|采集|desktop|display|output|0x[0-9a-f]{8}')) return '被控端无法采集屏幕画面';
@@ -161,93 +165,100 @@ Future<void> showConnectionDetail(BuildContext context, String detail) =>
 
 /// Display-only ownership. Never send input to a retiring viewer, or use
 /// its size to decide whether the replacement has produced its first frame.
+///
+/// Keeps everything that placed the last picture, so freezing it moves nothing.
 class RetainedPicture {
-  RetainedPicture(this.viewer, this.size, this.hdr, {this.colorTexture});
+  RetainedPicture(
+    this.viewer,
+    this.size,
+    this.hdr, {
+    this.colorTexture,
+    this.nativeVideo = false,
+    SessionMultiScreen? multiScreen,
+  }) : screens = multiScreen?.merged,
+       tile = multiScreen?.mainTile;
 
   final ORRemoteViewer viewer;
   final Size size;
   final bool hdr;
+  final bool nativeVideo;
   final int? colorTexture;
+  final MultiScreenLayout? screens;
+  final MultiScreenTile? tile;
+
+  Size get pictureSize => screens?.bounds.size ?? tile?.bounds.size ?? size;
 
   void release() => unawaited(viewer.stop());
 }
 
-const reconnectLabel = '重新连接中…';
-
-/// Kept outside the normal connection switcher so a completed recovery
-/// removes both the badge and the scrim in the very same frame.
+/// Marks the frozen picture while the connection comes back. The picture
+/// itself stays untouched, without a scrim, so nothing changes colour or
+/// place. Kept outside the normal connection switcher so a completed recovery
+/// removes it in the very same frame.
 class ReconnectOverlay extends StatefulWidget {
   const ReconnectOverlay({
     super.key,
     this.badgeKey,
-    this.label = reconnectLabel,
+    this.label,
     this.delay = const Duration(milliseconds: 1500),
-    this.showSpinner = false,
   });
 
   final Key? badgeKey;
-  final String label;
+  final String? label;
   final Duration delay;
-  final bool showSpinner;
 
   @override
   State<ReconnectOverlay> createState() => _ReconnectOverlayState();
 }
 
 class _ReconnectOverlayState extends State<ReconnectOverlay> {
-  Timer? _delay;
+  late bool _shown = widget.delay == Duration.zero;
+  bool _long = false;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    if (widget.delay > Duration.zero) {
-      _delay = Timer(widget.delay, () {
-        setState(() => _delay = null);
+    if (!_shown) {
+      _timer = Timer(widget.delay, () {
+        setState(() => _shown = true);
+        _waitLong();
       });
+    } else {
+      _waitLong();
     }
+  }
+
+  void _waitLong() {
+    if (widget.label != null) return;
+    _timer = Timer(const Duration(seconds: 8), () => setState(() => _long = true));
   }
 
   @override
   void dispose() {
-    _delay?.cancel();
+    _timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_delay != null) return const AbsorbPointer(child: SizedBox.expand());
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
-      builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
-      child: ColoredBox(
-        color: const Color(0x40000000),
-        child: Center(
-          child: DecoratedBox(
-            key: widget.badgeKey,
-            decoration: BoxDecoration(
-              color: const Color(0xBD121417),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.showSpinner) ...[
-                    const ORLoading(
-                      size: 16,
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                    const SizedBox(width: ORSpace.sm),
-                  ],
-                  Text(
-                    widget.label,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
-                  ),
-                ],
+    if (!_shown) return const AbsorbPointer(child: SizedBox.expand());
+    final s = S.of(context);
+    return AbsorbPointer(
+      child: SizedBox.expand(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
+          child: Center(
+            child: Semantics(
+              liveRegion: true,
+              child: SessionHintCard(
+                key: widget.badgeKey,
+                leading: const ORLoading(size: 14, strokeWidth: 2, color: Colors.white),
+                text: widget.label ?? s.reconnectingSession,
+                tip: _long ? s.reconnectingTip : null,
               ),
             ),
           ),

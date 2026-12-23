@@ -251,6 +251,7 @@ struct VideoSurfaces::Impl {
     latest_w = w;
     latest_h = h;
     sizes[slot] = {w, h};
+    // strategy: W10
     if (fifo) {
       pending.push_back(slot);
       if (pending.size() > 2) pending.pop_front();

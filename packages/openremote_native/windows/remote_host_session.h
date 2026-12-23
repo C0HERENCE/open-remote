@@ -132,6 +132,7 @@ class HostSession : public std::enable_shared_from_this<HostSession> {
   int bitrate_ = 2000000;
   bool video_paused_ = false;
   std::pair<int, int> size_{0, 0};
+  bool control_granted_ = false;
   std::string mode_ = "view";
   std::atomic<bool> launch_authorized_{false};
   bool remote_cursor_ = true;

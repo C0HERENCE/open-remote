@@ -9,12 +9,12 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../attribution.dart';
 import '../release_updates.dart';
 import '../state.dart';
 import '../strings.dart';
+import 'help_feedback.dart';
 
 Future<void> showUpdateDialog(BuildContext context) {
   final state = context.getInheritedWidgetOfExactType<AppScope>()?.notifier;
@@ -61,7 +61,9 @@ String? _transferMessage(S s, ReleaseUpdates? updates) =>
       },
       UpdateTransfer.failed => switch (updates?.transferError) {
         'update_download_failed' => s.updateDownloadFailed,
-        'update_requires_administrator' => s.updateAdministrator,
+        'update_normal_user_required' => s.updateNormalUser,
+        'update_requires_administrator' ||
+        'update_reinstall_required' => s.updateAdministrator,
         'update_package_mismatch' ||
         'update_version_mismatch' => s.updateIncompatible,
         _ => s.updateInstallFailed,
@@ -721,20 +723,10 @@ class AboutContent extends StatelessWidget {
             ?.notifier
             ?.updateAvailable ??
         false;
-    Future<void> openProject(bool source) async {
-      final url = source ? sourceUrl : 'https://github.com/pepedd864/open-remote-releases';
-      try {
-        if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) return;
-      } catch (_) {
-        // A sandboxed platform may have no browser.
-      }
-      if (context.mounted) {
-        await showOUDialog<void>(
-          context,
-          builder: (_) => ORDialog(child: SelectableText(url)),
-        );
-      }
-    }
+    Future<void> openProject(bool source) => openProjectLink(
+      context,
+      source ? sourceUrl : 'https://github.com/pepedd864/open-remote-releases',
+    );
 
     final versionInfo = FutureBuilder<PackageInfo>(
       future: PackageInfo.fromPlatform(),

@@ -119,6 +119,7 @@ struct AmdAmfEncoder::Impl {
 
   bool OpenComponent(amf::AMFFactory* factory, int rate,
                      AMF_VIDEO_ENCODER_HEVC_RATE_CONTROL_METHOD_ENUM rate_control, bool fallback) {
+    // strategy: W6
     CloseComponent(encoder);
     mode = rate_control;
     if (factory->CreateComponent(session.context, AMFVideoEncoder_HEVC, &encoder) != AMF_OK || !encoder ||
@@ -224,6 +225,7 @@ bool AmdAmfEncoder::Encode(ID3D11Texture2D* texture, int64_t pts, int64_t durati
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(120);
   do {
     amf::AMFDataPtr data;
+    // strategy: W7
     result = impl_->encoder->QueryOutput(&data);
     if (result == AMF_OK && data) {
       amf::AMFBufferPtr buffer(data);

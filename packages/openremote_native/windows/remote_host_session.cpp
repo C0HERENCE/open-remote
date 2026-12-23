@@ -298,18 +298,14 @@ HostSession::~HostSession() {
 }
 
 namespace {
-// The OpenRemote service's pipe exists (it may be busy with another request).
-bool ServiceRunning() {
-  if (::WaitNamedPipeW(L"\\\\.\\pipe\\openremote-service", 1)) return true;
-  return ::GetLastError() != ERROR_FILE_NOT_FOUND;
-}
+bool ServiceRunning() { return service_pipe::RunningPID() != 0; }
 
-std::shared_ptr<DeskLink> OpenDesk(std::weak_ptr<PipeWriter> writer,
+std::shared_ptr<DeskLink> OpenDesk(std::weak_ptr<PipeWriter> writer, bool control,
                                    std::chrono::milliseconds hello_wait = std::chrono::milliseconds(400)) {
   return DeskLink::Open([writer](uint8_t kind, const uint8_t* data, size_t size) {
     auto w = writer.lock();
     return w && w->Frame(kind, data, size);
-  }, hello_wait);
+  }, control, hello_wait);
 }
 }  // namespace
 
@@ -436,7 +432,8 @@ std::string HostSession::Answer(const EncodableMap& args) {
   const bool display = !second_display_.empty();
   const bool allowed = display ? mode == "second-display" : mode == "control" || mode == "view";
   const std::string granted = allowed ? mode : "deny";
-  clipboard_allowed_ = granted == "control";
+  control_granted_ = granted == "control";
+  clipboard_allowed_ = control_granted_;
   microphone_allowed_ = granted == "control";
   // Reserve v1 tracks if the session can use multiple outputs, including
   // those the controller can add through the installed virtual display driver.
@@ -445,7 +442,7 @@ std::string HostSession::Answer(const EncodableMap& args) {
   if (candidate) {
     opening_desk_ = true;
     std::thread([weak = weak_from_this(), writer = std::weak_ptr<PipeWriter>(writer_), granted] {
-      auto link = OpenDesk(writer, std::chrono::milliseconds(1500));
+      auto link = OpenDesk(writer, granted == "control", std::chrono::milliseconds(1500));
       OnMain([weak, link = std::move(link), granted] {
         auto self = weak.lock();
         if (!self || self->closed_) return;
@@ -453,7 +450,6 @@ std::string HostSession::Answer(const EncodableMap& args) {
         self->desk_checked_ = true;
         self->desk_ = link;
         // No helper: use the existing local capture and input paths.
-        // A legacy helper is kept for single-screen capture and input.
         self->multiscreen_enabled_ = CanCaptureMultiScreen(
             static_cast<bool>(link), link && link->SupportsMultiScreen(), link && link->SupportsDisplayTarget());
         self->SendApproval(granted);
@@ -599,6 +595,7 @@ void HostSession::Receive(const EncodableMap& event) {
   } else if (kind == "ready") {
     Emit({{V("kind"), V("online")}});
   } else if (kind == "request") {
+    control_granted_ = false;
     awaiting_ = true;
     EncodableMap notice{{V("kind"), V("request")}, {V("requestId"), EncodableValue(request_id_)},
                         {V("mode"), EncodableValue(json::Str(event, "mode", "view"))},
@@ -794,6 +791,10 @@ void HostSession::PrepareCapture(const EncodableMap& event) {
 
 void HostSession::StartPreparedCapture() {
   const auto event = prepare_event_;
+  if (json::Str(event, "mode") == "control" && !control_granted_) {
+    Finish("Desktop helper control was not approved");
+    return;
+  }
   if (!second_display_.empty() && !desk_tried_) {
     CreateExtension();
     return;
@@ -845,7 +846,7 @@ void HostSession::StartPreparedCapture() {
           }
         }
       }
-      auto link = desk_checked ? nullptr : OpenDesk(writer);
+      auto link = desk_checked ? nullptr : OpenDesk(writer, json::Str(event, "mode") == "control");
       OnMain([weak, link, initial, desk_checked] {
         auto self = weak.lock();
         if (!self || self->closed_) return;
@@ -858,6 +859,10 @@ void HostSession::StartPreparedCapture() {
         self->StartPreparedCapture();
       });
     }).detach();
+    return;
+  }
+  if (desk_ && desk_->Control() != (json::Str(event, "mode") == "control")) {
+    Finish("Desktop helper permission changed. Reconnect to request access again.");
     return;
   }
   if (desk_ && !desk_->IsOpen()) {
@@ -967,6 +972,7 @@ void HostSession::StartControls() {
   if (controls_) return;
   std::weak_ptr<PipeWriter> writer = writer_;
   controls_ = std::make_unique<HostSessionControls>(privacy_default_ && mode_ == "control", lock_default_,
+                                                    desk_ && desk_->Control(),
                                                     [writer](EncodableMap message) {
                                                       if (auto w = writer.lock()) w->FrameJson(message);
                                                     });

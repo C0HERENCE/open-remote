@@ -50,6 +50,7 @@ type ServerConfig struct {
 	RelayDisabled     bool // IssueICE hands out no TURN; shown in /admin
 	RelayVideoBitrate int
 	MaxSession        time.Duration
+	MaxConnections    int // WebSockets open at once; 0 means DefaultMaxConnections
 	HostKey           string
 	Accounts          *AccountStore
 	Mailer            MailSender
@@ -86,6 +87,7 @@ type broker struct {
 	toolTunnels    map[string]*toolTunnel
 	toolStreams    map[string]*toolStream
 	assistFailures map[string]*assistFailureWindow
+	assistTargets  map[string]*assistFailureWindow
 	appRequests    map[string]*appCatalogWaiter
 	appCatalogs    map[string]*cachedAppCatalog
 	started        time.Time
@@ -139,9 +141,12 @@ func newServer(config ServerConfig) (http.Handler, *broker) {
 	if config.MaxSession <= 0 {
 		config.MaxSession = 4 * time.Hour
 	}
+	if config.MaxConnections <= 0 {
+		config.MaxConnections = DefaultMaxConnections
+	}
 	b := &broker{
 		config: config, rooms: make(map[string]*room), attempts: make(map[string]map[string]int),
-		connections: make(chan struct{}, maxConnections), devices: make(map[string]*liveDevice), takeovers: make(map[string]takeoverLease), watchers: make(map[*watcher]struct{}),
+		connections: make(chan struct{}, config.MaxConnections), devices: make(map[string]*liveDevice), takeovers: make(map[string]takeoverLease), watchers: make(map[*watcher]struct{}),
 		passwordChecks: make(chan struct{}, 4), qrRequests: make(map[string]*qrRequest),
 		captchas: newCaptchaStore(), emailCodes: newEmailCodeStore(),
 		resetCodes: newEmailCodeStore(), resetMailSlots: make(chan struct{}, 8),
@@ -262,16 +267,17 @@ func newServer(config ServerConfig) (http.Handler, *broker) {
 	}), b
 }
 
-// maxConnections bounds the WebSockets open at once. An online device holds up
+// DefaultMaxConnections bounds the WebSockets open at once unless
+// ServerConfig.MaxConnections says otherwise. An online device holds up
 // to four (presence, host, files, terminal), plus one per viewer. Each needs a
 // file descriptor, so keep the service's LimitNOFILE above this.
-const maxConnections = 1024
+const DefaultMaxConnections = 1024
 
 func (b *broker) upgrade(w http.ResponseWriter, r *http.Request) (*peer, func()) {
 	select {
 	case b.connections <- struct{}{}:
 	default:
-		slog.Warn("connections_full", "ev", "connections_full", "limit", maxConnections)
+		slog.Warn("connections_full", "ev", "connections_full", "limit", cap(b.connections))
 		w.Header().Set(sigproto.ReasonHeader, sigproto.ErrServerFull)
 		w.Header().Set("Retry-After", "10")
 		http.Error(w, "服务器连接数已满", http.StatusServiceUnavailable)

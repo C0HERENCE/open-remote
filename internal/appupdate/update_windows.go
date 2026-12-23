@@ -9,18 +9,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 	"unsafe"
 
 	"github.com/pepedd864/open-remote/internal/winsvc"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/svc"
-	"golang.org/x/sys/windows/svc/mgr"
 )
 
 func installationRoot(executable string) (string, error) {
@@ -33,7 +29,8 @@ func installationRoot(executable string) (string, error) {
 func validate(executable, payload, version string) error {
 	for _, name := range []string{
 		"OpenRemote.exe", "open-remote.exe", "OpenRemoteDesktopHelper.exe",
-		"flutter_windows.dll", filepath.Join("data", "flutter_assets", "AssetManifest.bin"),
+		"flutter_windows.dll", "openremote_native_plugin.dll", filepath.Join("data", "app.so"),
+		filepath.Join("data", "flutter_assets", "AssetManifest.bin"),
 	} {
 		info, err := os.Lstat(filepath.Join(payload, name))
 		if err != nil || !info.Mode().IsRegular() {
@@ -66,60 +63,54 @@ func fileVersion(path string) (string, error) {
 	return fmt.Sprintf("%d.%d.%d", info.FileVersionMS>>16, info.FileVersionMS&0xffff, info.FileVersionLS>>16), nil
 }
 
-func preflight(executable string) error {
-	service, err := serviceForUpdate(executable)
-	if service != nil {
-		service.Close()
+func machineRoot() (string, error) {
+	pf, err := winsvc.ProgramFiles()
+	if err != nil {
+		return "", err
 	}
+	return filepath.Join(pf, winsvc.Name), nil
+}
+
+func stageParent(root string) string {
+	if machine, err := machineRoot(); err == nil && strings.EqualFold(machine, root) {
+		return filepath.Clean(os.TempDir())
+	}
+	// MoveFile cannot move between volumes. Keep portable staging local.
+	return root
+}
+
+func normalUser() error {
+	if !winsvc.NormalUser() {
+		return errors.New("update_normal_user_required")
+	}
+	return nil
+}
+
+func preflight(executable string) error {
+	_, err := elevationWorker(executable)
 	return err
 }
 
-func serviceForUpdate(executable string) (*mgr.Service, error) {
-	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+func elevationWorker(executable string) (string, error) {
+	machine, err := machineRoot()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	defer windows.CloseServiceHandle(manager)
-	name, err := windows.UTF16PtrFromString(winsvc.Name)
+	worker, err := winsvc.ServiceFor(executable)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	handle, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
-	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		return nil, nil
+	if strings.EqualFold(filepath.Dir(executable), machine) {
+		// The installer reserves this entry point outside the ZIP. It stays
+		// unlocked for setup, while the installed CLI can be replaced in-app.
+		worker = filepath.Join(machine, "OpenRemoteUpdate.exe")
 	}
-	if err != nil {
-		return nil, err
+	if worker != "" {
+		if err = winsvc.Protected(worker); err != nil {
+			return "", fmt.Errorf("update_reinstall_required: %w", err)
+		}
 	}
-	query := &mgr.Service{Name: winsvc.Name, Handle: handle}
-	defer query.Close()
-	config, err := query.Config()
-	if err != nil {
-		return nil, err
-	}
-	args, err := windows.DecomposeCommandLine(config.BinaryPathName)
-	if err != nil || len(args) == 0 {
-		return nil, errors.New("could not identify the Windows service executable")
-	}
-	worker, err := filepath.EvalSymlinks(args[0])
-	if err != nil {
-		worker = args[0]
-	}
-	if !strings.EqualFold(filepath.Clean(worker), filepath.Join(filepath.Dir(executable), "open-remote.exe")) {
-		return nil, nil
-	}
-	status, err := query.Query()
-	if err != nil || status.State == svc.Stopped {
-		return nil, err
-	}
-	handle, err = windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS|windows.SERVICE_STOP|windows.SERVICE_START)
-	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return nil, errors.New("update_requires_administrator")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &mgr.Service{Name: winsvc.Name, Handle: handle}, nil
+	return worker, nil
 }
 
 func waitForExit(ctx context.Context, pid int) error {
@@ -140,156 +131,72 @@ func waitForExit(ctx context.Context, pid int) error {
 	return ctx.Err()
 }
 
-func changeService(service *mgr.Service, start bool) error {
-	if service == nil {
-		return nil
+func replaceUpdate(staged plan, payload string, launch func() error) error {
+	if !winsvc.NormalUser() {
+		return errors.New("refusing elevated update parent")
 	}
-	state := svc.Stopped
-	var err error
-	if start {
-		state = svc.Running
-		err = service.Start()
-		if errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
-			err = nil
-		}
-	} else {
-		_, err = service.Control(svc.Stop)
-		if errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-			err = nil
-		}
-	}
+	root := filepath.Dir(staged.Executable)
+	worker, err := elevationWorker(staged.Executable)
 	if err != nil {
 		return err
 	}
-	for until := time.Now().Add(15 * time.Second); time.Now().Before(until); time.Sleep(150 * time.Millisecond) {
-		status, err := service.Query()
-		if err != nil {
-			return err
-		}
-		if status.State == state {
-			return nil
-		}
+	machine, err := machineRoot()
+	if err != nil {
+		return err
 	}
-	return errors.New("the OpenRemote service did not change state")
+	if strings.EqualFold(root, machine) {
+		return runElevated(worker, staged, launch)
+	}
+	// A portable app always replaces its own files without elevation. If it
+	// owns a protected service, only its new SYSTEM runtime needs approval.
+	confirm := launch
+	if worker != "" {
+		confirm = func() error { return runElevated(worker, staged, launch) }
+	}
+	return transaction(func(bool) error { return nil }, func() (func() error, error) {
+		return overlay(root, payload, filepath.Join(filepath.Dir(payload), "previous"))
+	}, confirm)
 }
 
-func replace(executable, payload string, launch func() error) error {
-	root, err := installationRoot(executable)
+func checkDestination(destination string, directory bool) (bool, error) {
+	name, err := windows.UTF16PtrFromString(destination)
 	if err != nil {
-		return err
+		return false, err
 	}
-	service, err := serviceForUpdate(executable)
-	if err != nil {
-		return err
+	attrs, err := windows.GetFileAttributes(name)
+	exists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
 	}
-	if service != nil {
-		defer service.Close()
+	if exists && (attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		(attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory) {
+		return false, fmt.Errorf("incompatible update path: %s", destination)
 	}
-	if err := changeService(service, false); err != nil {
-		return errors.Join(err, changeService(service, true))
-	}
-	rollback, err := overlay(root, payload, filepath.Join(filepath.Dir(payload), "previous"))
-	if err != nil {
-		return errors.Join(err, changeService(service, true))
-	}
-	if err := changeService(service, true); err != nil {
-		return errors.Join(err, changeService(service, false), rollback(), changeService(service, true))
-	}
-	if err := launch(); err != nil {
-		return errors.Join(err, changeService(service, false), rollback(), changeService(service, true))
-	}
-	return nil
-}
-
-// A portable Windows install may share a folder with user files. Move only
-// paths supplied by the package and record the old files for rollback.
-func overlay(root, payload, backup string) (func() error, error) {
-	type move struct {
-		destination string
-		previous    string
-		installed   bool
-	}
-	var moves []move
-	var directories []string
-	rollback := func() error {
-		var result error
-		for i := len(moves) - 1; i >= 0; i-- {
-			m := moves[i]
-			if m.installed {
-				result = errors.Join(result, os.Remove(m.destination))
-			}
-			if m.previous != "" {
-				result = errors.Join(result, os.Rename(m.previous, m.destination))
-			}
-		}
-		for i := len(directories) - 1; i >= 0; i-- {
-			result = errors.Join(result, os.Remove(directories[i]))
-		}
-		if result != nil {
-			return errors.Join(errRecovery, result)
-		}
-		return nil
-	}
-	err := filepath.WalkDir(payload, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || path == payload {
-			return err
-		}
-		rel, err := filepath.Rel(payload, path)
-		if err != nil {
-			return err
-		}
-		destination := filepath.Join(root, rel)
-		name, err := windows.UTF16PtrFromString(destination)
-		if err != nil {
-			return err
-		}
-		attrs, err := windows.GetFileAttributes(name)
-		exists := err == nil
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if exists && (attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
-			(attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != entry.IsDir()) {
-			return fmt.Errorf("incompatible update path: %s", rel)
-		}
-		if entry.IsDir() {
-			if !exists {
-				if err := os.Mkdir(destination, 0755); err != nil {
-					return err
-				}
-				directories = append(directories, destination)
-			}
-			return nil
-		}
-		m := move{destination: destination}
-		if exists {
-			previous := filepath.Join(backup, rel)
-			if err := os.MkdirAll(filepath.Dir(previous), 0700); err != nil {
-				return err
-			}
-			if err := os.Rename(destination, previous); err != nil {
-				return err
-			}
-			m.previous = previous
-		}
-		moves = append(moves, m)
-		if err := os.Rename(path, destination); err != nil {
-			return err
-		}
-		moves[len(moves)-1].installed = true
-		return nil
-	})
-	if err != nil {
-		return nil, errors.Join(err, rollback())
-	}
-	return rollback, nil
+	return exists, nil
 }
 
 func relaunch(executable, download string, failed bool) error {
+	if !winsvc.NormalUser() {
+		return errors.New("refusing elevated relaunch")
+	}
 	command := exec.Command(executable)
 	command.Dir = filepath.Dir(executable)
 	command.Env = restartEnvironment(download, failed)
-	return command.Start()
+	err := command.Start()
+	return err
+}
+
+func relaunchFailure(executable, download string, cause error) error {
+	err := relaunch(executable, download, true)
+	title, _ := windows.UTF16PtrFromString("OpenRemote")
+	text := "未更新。已取消授权或安装失败，请重试。\nUpdate not installed. Approval was cancelled or installation failed."
+	if errors.Is(cause, errChecksumNetwork) && !errors.Is(cause, errRecovery) {
+		text = "未更新。网络连接失败，无法核对发布校验值。没有更改任何应用文件，请检查网络后重试。\nNetwork error verifying the release. No application files were changed. Check your connection and retry."
+	}
+	message, _ := windows.UTF16PtrFromString(text)
+	// The app was just relaunched and its window would cover this notice.
+	windows.MessageBox(0, message, title, windows.MB_ICONWARNING|windows.MB_SETFOREGROUND|windows.MB_TOPMOST)
+	return err
 }
 
 func relaunchAfterExit(context.Context, string, int, string) error {

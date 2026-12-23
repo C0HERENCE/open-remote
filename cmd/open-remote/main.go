@@ -107,7 +107,10 @@ func main() {
 		os.Exit(2)
 	}
 	command, args := os.Args[1], os.Args[2:]
-	logging.Start(os.Getenv("OPENREMOTE_LOG_DIR"), command)
+	// An elevated worker must not write logs to a caller-controlled path.
+	if runtime.GOOS != "windows" || (command != "service" && command != "app-update") {
+		logging.Start(os.Getenv("OPENREMOTE_LOG_DIR"), command)
+	}
 	defer func() {
 		if v := recover(); v != nil {
 			logging.Event("panic")
@@ -213,6 +216,8 @@ func serve(ctx context.Context, args []string) error {
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	auditDays := flags.Int("audit-retention-days", signal.DefaultAuditDays, "days of audit events to retain")
 	proxyIP := flags.String("trusted-proxy-ip", "", "IP of a reverse proxy that overwrites X-Real-IP")
+	maxAccounts := flags.Int("max-accounts", signal.DefaultMaxAccounts, "accounts the server registers at most")
+	maxConnections := flags.Int("max-connections", signal.DefaultMaxConnections, "WebSockets open at once; an online device uses up to four, and each needs a file descriptor")
 	accountDir := flags.String("account-dir", "", "persistent directory for accounts and devices")
 	updatesDir := flags.String("updates-dir", "", "directory containing macOS release manifests and ZIP packages")
 	serverVersion := flags.String("server-version", "", "published signal server version")
@@ -266,6 +271,9 @@ func serve(ctx context.Context, args []string) error {
 	if (hostKey != "" || !loopbackHost(listenerHost)) && len(hostKey) < 32 {
 		return fmt.Errorf("OPENREMOTE_HOST_KEY must contain at least 32 bytes when exposing the broker")
 	}
+	if *maxAccounts < 1 || *maxConnections < 1 {
+		return fmt.Errorf("max-accounts and max-connections must be positive")
+	}
 	if *noRelay && *relayOnly {
 		return fmt.Errorf("disable-relay and relay-only exclude each other")
 	}
@@ -299,6 +307,7 @@ func serve(ctx context.Context, args []string) error {
 	if *accountDir != "" {
 		accounts, err = signal.OpenAccounts(*accountDir)
 		if err == nil {
+			accounts.SetMaxAccounts(*maxAccounts)
 			err = accounts.StartAuditRetention(ctx, *auditDays)
 		}
 		if err != nil {
@@ -321,7 +330,7 @@ func serve(ctx context.Context, args []string) error {
 		}
 		stats = &signal.RelayStats{Context: ctx, URL: *statsURL, Token: turnrelay.StatsToken(secret)}
 	}
-	broker := signal.NewServer(signal.ServerConfig{RelayStats: stats, TrustedProxy: trustedProxy, RelayOnly: *relayOnly, RelayDisabled: *noRelay, RelayVideoBitrate: *relayKbps * 1000, MaxSession: *maxSession, HostKey: hostKey, Accounts: accounts, Mailer: mailer, AdminEmails: adminEmails, UpdatesDirectory: *updatesDir, Compatibility: compatibility, FlutterWebDirectory: *flutterWebDir, IssueICE: func(expiry time.Time) []signal.ICEServer {
+	broker := signal.NewServer(signal.ServerConfig{RelayStats: stats, TrustedProxy: trustedProxy, RelayOnly: *relayOnly, RelayDisabled: *noRelay, RelayVideoBitrate: *relayKbps * 1000, MaxSession: *maxSession, MaxConnections: *maxConnections, HostKey: hostKey, Accounts: accounts, Mailer: mailer, AdminEmails: adminEmails, UpdatesDirectory: *updatesDir, Compatibility: compatibility, FlutterWebDirectory: *flutterWebDir, IssueICE: func(expiry time.Time) []signal.ICEServer {
 		var servers []signal.ICEServer
 		if *stun != "" {
 			servers = append(servers, signal.ICEServer{URLs: []string{*stun}})

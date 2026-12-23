@@ -347,6 +347,7 @@ internal class RemoteVideoDecoder(
         if (!surface.isValid) return false
         format.setInteger(MediaFormat.KEY_PRIORITY, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // strategy: D4
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
         }
 
@@ -503,6 +504,7 @@ internal class RemoteVideoDecoder(
     }
 
     private fun pace(decoder: MediaCodec, index: Int) = synchronized(paceLock) {
+        // strategy: D6
         if (pendingCodec !== decoder) {
             pending.clear()
             pendingCodec = decoder
@@ -550,6 +552,7 @@ internal class RemoteVideoDecoder(
     }
 
     private fun startOutputThread(decoder: MediaCodec) {
+        // strategy: D5
         outputCodec = decoder
         Thread({
             val info = MediaCodec.BufferInfo()
@@ -578,6 +581,7 @@ internal class RemoteVideoDecoder(
             // If this thread ever stops while its codec runs, input drains again.
             synchronized(lock) { if (outputCodec === decoder) outputCodec = null }
         }, "openremote-video-output").apply {
+            // strategy: S6
             priority = Thread.MAX_PRIORITY
             isDaemon = true
         }.start()

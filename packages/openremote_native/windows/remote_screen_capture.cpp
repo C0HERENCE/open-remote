@@ -102,7 +102,7 @@ void ScaleBgra(const uint8_t* source, size_t pitch, int source_width, int source
   });
 }
 
-// BT.709 limited range (what the decoders assume when unsignalled on macOS).
+// BT.709 limited range with exact zero-sum chroma coefficients (no gray bias).
 void BgraToNv12(const uint8_t* pixels, int width, int height, uint8_t* nv12) {
   uint8_t* luma = nv12;
   uint8_t* chroma = luma + static_cast<size_t>(width) * height;
@@ -115,16 +115,16 @@ void BgraToNv12(const uint8_t* pixels, int width, int height, uint8_t* nv12) {
             const size_t index = static_cast<size_t>(y + dy) * width + x + dx;
             const uint8_t* p = pixels + 4 * index;
             const int b = p[0], g = p[1], r = p[2];
-            luma[index] = static_cast<uint8_t>(((47 * r + 157 * g + 16 * b + 128) >> 8) + 16);
+            luma[index] = static_cast<uint8_t>(((11966 * r + 40254 * g + 4064 * b + 32768) >> 16) + 16);
             sr += r;
             sg += g;
             sb += b;
           }
         }
         chroma[static_cast<size_t>(y / 2) * width + x] =
-            static_cast<uint8_t>(((-26 * sr - 87 * sg + 112 * sb + 512) >> 10) + 128);
+            static_cast<uint8_t>(((-6596 * sr - 22188 * sg + 28784 * sb + 131072) >> 18) + 128);
         chroma[static_cast<size_t>(y / 2) * width + x + 1] =
-            static_cast<uint8_t>(((112 * sr - 102 * sg - 10 * sb + 512) >> 10) + 128);
+            static_cast<uint8_t>(((28784 * sr - 26145 * sg - 2639 * sb + 131072) >> 18) + 128);
       }
     }
   });
@@ -373,9 +373,12 @@ class Desktop {
       staging_->GetDesc(&desc);
       desc.Usage = D3D11_USAGE_DEFAULT;
       desc.CPUAccessFlags = 0;
-      desc.BindFlags = 0;
+      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
       desc.MiscFlags = 0;
-      if (FAILED(device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_))) return nullptr;
+      if (FAILED(device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_))) {
+        desc.BindFlags = 0;
+        if (FAILED(device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_))) return nullptr;
+      }
       context_->CopyResource(dxgi_frame_.Get(), staging_.Get());
     }
     used_dxgi_ = true;
@@ -392,8 +395,13 @@ class Desktop {
       if (!dxgi_frame_) {
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
-        desc.BindFlags = desc.MiscFlags = 0;
-        const HRESULT created = device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_);
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags = 0;
+        HRESULT created = device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_);
+        if (FAILED(created)) {
+          desc.BindFlags = 0;
+          created = device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_);
+        }
         if (FAILED(created)) return Fail("CreateTexture2D", created);
       }
       context_->CopyResource(dxgi_frame_.Get(), texture);
@@ -410,9 +418,14 @@ class Desktop {
         staging_->GetDesc(&desc);
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.CPUAccessFlags = 0;
-        desc.BindFlags = 0;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         desc.MiscFlags = 0;
-        if (SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_))) {
+        HRESULT created = device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_);
+        if (FAILED(created)) {
+          desc.BindFlags = 0;
+          created = device_->CreateTexture2D(&desc, nullptr, &dxgi_frame_);
+        }
+        if (SUCCEEDED(created)) {
           context_->CopyResource(dxgi_frame_.Get(), staging_.Get());
         } else {
           return nullptr;
@@ -1085,6 +1098,7 @@ void ScreenStreamer::Run(CaptureFormat format, std::function<bool(const uint8_t*
   // display's 120 ms budget. Permanent failures still fall back immediately.
   const bool managed = format.display.empty() ? !virtual_display::Device().empty()
                                               : virtual_display::IsVirtualDevice(format.display);
+  // strategy: W1
   const CaptureBackendPlan backend_plan =
       ChooseCaptureBackend(format.prefer_dxgi, FollowsInputDesktop(), format.require_extended_display, managed);
   auto desktop = std::make_unique<Desktop>(width, height, format.display, !backend_plan.allow_wgc_fallback);
@@ -1293,6 +1307,7 @@ void ScreenStreamer::Run(CaptureFormat format, std::function<bool(const uint8_t*
     }
   } period{timer};
   auto sleep_until = [this, timer](std::chrono::steady_clock::time_point when) {
+    // strategy: S3
     const auto left = when - std::chrono::steady_clock::now();
     if (left <= std::chrono::steady_clock::duration::zero()) return;
     auto sleep = [&] {
@@ -1457,9 +1472,10 @@ void ScreenStreamer::Run(CaptureFormat format, std::function<bool(const uint8_t*
             log_ts(ts);
             const auto since_start_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - run_start).count();
-            std::fprintf(log, "%s DXGI GPU capture ready (%s / %s, +%lldms)\n",
+            std::fprintf(log, "%s DXGI GPU capture ready (%s / %s, +%lldms, %s)\n",
                          ts, encoder_name().c_str(), capture_name().c_str(),
-                         static_cast<long long>(since_start_ms));
+                         static_cast<long long>(since_start_ms),
+                         gpu.uses_shader() ? "color shader" : "video processor");
             std::fflush(log);
           }
         }
@@ -1572,6 +1588,7 @@ void ScreenStreamer::Run(CaptureFormat format, std::function<bool(const uint8_t*
     // A still screen: a few more passes over the same picture let the
     // encoder sharpen it, then nothing is sent until something changes (or
     // the viewer asks for a keyframe).
+    // strategy: W3
     idle = fresh ? 0 : idle + 1;
     const int cadence = video_cadence_.load();
     if (cadence != previous_cadence) {
@@ -1661,6 +1678,7 @@ void ScreenStreamer::Run(CaptureFormat format, std::function<bool(const uint8_t*
       }
       encode_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count();
     }
+    // strategy: W2
     HANDLE arrived = desktop->frame_event();
     if (!arrived) {
       if (desktop->used_dxgi() && desktop->dxgi_native_pace() && dxgi_fresh) {

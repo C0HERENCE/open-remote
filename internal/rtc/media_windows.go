@@ -17,6 +17,7 @@ var wlan = windows.NewLazySystemDLL("wlanapi.dll")
 // BeginWirelessMedia requests per-client WLAN settings. Never write back a
 // snapshot of the aggregate state: other streaming clients may still be live.
 func BeginWirelessMedia() func() {
+	// strategy: S1
 	noop := func() {}
 	open, closeHandle := wlan.NewProc("WlanOpenHandle"), wlan.NewProc("WlanCloseHandle")
 	enum, free, set := wlan.NewProc("WlanEnumInterfaces"), wlan.NewProc("WlanFreeMemory"), wlan.NewProc("WlanSetInterface")

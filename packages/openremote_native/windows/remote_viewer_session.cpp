@@ -266,6 +266,7 @@ class VideoTexture {
  private:
   void NotifyLocked() {
     if (!active_) return;
+    // strategy: W11
     notification_.Publish([this] { return registrar_->MarkTextureFrameAvailable(id_); });
   }
 
@@ -504,6 +505,7 @@ void ViewerSession::OpenPictureOutput() {
   auto* surfaces = texture_->surfaces();
   if (!surfaces) return;
   const std::weak_ptr<ViewerSession> weak = shared_from_this();
+  // strategy: W9
   const bool threaded = UseAsyncPresentation(surfaces);
   if (threaded && window_) {
     surface_ = std::make_shared<PictureSurface>(window_, [weak] {

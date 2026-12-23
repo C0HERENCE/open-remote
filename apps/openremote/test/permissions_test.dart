@@ -174,6 +174,12 @@ void main() {
         ),
       ),
     );
+    // Setup installed the helper. Missing optional display support alone
+    // must not prompt, or consume the one-time offer for a later issue.
+    installed = mic = true;
+    expect(await HostPermissionGuide.onLogin(rootContext), isFalse);
+    expect(find.text('开启被控权限'), findsNothing);
+    installed = mic = false;
     final first = HostPermissionGuide.onLogin(rootContext);
     await tester.pumpAndSettle();
     expect(find.text('开启被控权限'), findsOneWidget);
@@ -188,6 +194,8 @@ void main() {
     approve = true;
     await tester.tap(find.text('安装').first);
     await tester.pumpAndSettle();
+    expect(find.text('已就绪'), findsOneWidget);
+    expect(find.textContaining('系统助手'), findsOneWidget);
     await tester.tap(find.text('安装').first);
     await tester.pumpAndSettle();
     expect(installs, [false, false, true]);
@@ -206,6 +214,60 @@ void main() {
     await HostPermissionGuide.onLogin(rootContext);
     await tester.pumpAndSettle();
     expect(find.text('开启被控权限'), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('settings mention the Windows helper only when it needs attention', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    var installed = true, running = true, needsUpdate = false;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_remoteChannel, (call) async => switch (call.method) {
+      'hostPermissions' => {'screen': true, 'input': true, 'fullDisk': true, 'screenPending': false},
+      'hostService' => {
+        'supported': true,
+        'installed': installed,
+        'running': running,
+        'needsUpdate': needsUpdate,
+        'virtualDisplay': true,
+      },
+      _ => null,
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(_remoteChannel, null));
+    Future<void> open() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: ORTheme.build(brightness: Brightness.light),
+        home: const Scaffold(body: SingleChildScrollView(child: HostPermissionRows())),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final row = find.text('锁屏和系统弹窗');
+    await open();
+    expect(row, findsNothing);
+    expect(find.text('虚拟显示器'), findsOneWidget);
+
+    running = false;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(find.text('修复'), findsOneWidget);
+    running = true;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(find.text('已就绪'), findsOneWidget);
+
+    for (final (state, label) in [(() => needsUpdate = true, '立即更新'), (() => installed = needsUpdate = false, '安装')]) {
+      state();
+      await open();
+      expect(row, findsOneWidget);
+      expect(find.text(label), findsWidgets);
+    }
+    await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;
   });
 }

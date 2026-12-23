@@ -409,6 +409,7 @@ final class VirtualDisplay {
   // Only change the existing headless slot after beginSession took its snapshot.
   // Never recreate a display beneath an active capture or persist the downshift.
   func alignCaptureRate(_ fps: Int) {
+    // strategy: H2
     guard fps == 60, Self.needed, ids.count == 1, let id = ids.first,
       let original = configuration(id), original.effectiveRefreshMilliHz > fps * 1000
     else { return }

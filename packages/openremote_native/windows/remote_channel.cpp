@@ -128,6 +128,7 @@ void RemoteChannel::Handle(const flutter::MethodCall<EncodableValue>& call,
         running = ::QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_RUNNING;
         ::CloseServiceHandle(service);
       }
+      needs_update = installed;
       if (installed) {
         if (SC_HANDLE service = ::OpenServiceW(manager, L"OpenRemote", SERVICE_QUERY_CONFIG)) {
           DWORD bytes = 0;
@@ -139,10 +140,23 @@ void RemoteChannel::Handle(const flutter::MethodCall<EncodableValue>& call,
             LPWSTR* service_args = ::CommandLineToArgvW(config->lpBinaryPathName, &count);
             const auto helper = HelperPath();
             const bool display_name_matches = config->lpDisplayName &&
-                ::CompareStringOrdinal(config->lpDisplayName, -1, L"OpenRemoteService", -1, FALSE) == CSTR_EQUAL;
-            const bool executable_changed = service_args && count > 0 && !helper.empty() &&
-                ::CompareStringOrdinal(service_args[0], -1, helper.c_str(), -1, TRUE) != CSTR_EQUAL;
-            needs_update = !display_name_matches || executable_changed;
+                ::CompareStringOrdinal(config->lpDisplayName, -1, L"OpenRemoteService v2", -1, FALSE) == CSTR_EQUAL;
+            // A protected copy carries the original helper path as its last
+            // argument. It is only an identity, never a command to execute.
+            const bool valid = service_args && (count == 3 || count == 4) &&
+                wcscmp(service_args[1], L"service") == 0 && wcscmp(service_args[2], L"run") == 0;
+            const bool matches = valid && !helper.empty() &&
+                ::CompareStringOrdinal(service_args[count == 4 ? 3 : 0], -1,
+                                       helper.c_str(), -1, TRUE) == CSTR_EQUAL;
+            needs_update = !display_name_matches || !matches;
+            if (!needs_update && count == 4) {
+              WIN32_FILE_ATTRIBUTE_DATA installed_file{}, local{};
+              needs_update = !::GetFileAttributesExW(service_args[0], GetFileExInfoStandard, &installed_file) ||
+                  !::GetFileAttributesExW(helper.c_str(), GetFileExInfoStandard, &local) ||
+                  installed_file.nFileSizeLow != local.nFileSizeLow ||
+                  installed_file.nFileSizeHigh != local.nFileSizeHigh ||
+                  ::CompareFileTime(&installed_file.ftLastWriteTime, &local.ftLastWriteTime) < 0;
+            }
             if (service_args) ::LocalFree(service_args);
           }
           ::CloseServiceHandle(service);

@@ -14,6 +14,7 @@ final class AV1VideoDecoder {
   private var decoder: VTDecompressionSession?
   private var format: CMVideoFormatDescription?
   private var configuration = Data()
+  var preferNativeNV12 = false
   private let onImage: (CVPixelBuffer) -> Void
 
   init(onImage: @escaping (CVPixelBuffer) -> Void) { self.onImage = onImage }
@@ -83,7 +84,8 @@ final class AV1VideoDecoder {
     #endif
     let attributes: [String: Any] = [
       kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
-      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferPixelFormatTypeKey as String: preferNativeNV12
+        ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
       kCVPixelBufferMetalCompatibilityKey as String: true,
     ]
     var session: VTDecompressionSession?

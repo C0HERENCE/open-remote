@@ -45,7 +45,7 @@ class RemoteInput {
       return;
     }
     if (kind == "sas") {
-      sas::Send();
+      // SAS is bound to a live control helper and sent by DeskLink only.
       return;
     }
     const uint64_t target_window = static_cast<uint64_t>(json::Num(in, "targetWindow"));

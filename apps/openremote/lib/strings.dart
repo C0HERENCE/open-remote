@@ -163,7 +163,7 @@ class S {
   String get streamBandwidthDropped =>
       _t('串流码率持续偏低', 'Streaming bitrate stayed low');
   String get streamStallDetails => _t(
-    '已记录这次异常的串流指标。你可以保存诊断文件发给我们。',
+    '已记录异常指标，可保存诊断文件发给我们',
     'Stream metrics for this issue are ready. Save the report to share it with us.',
   );
   String get saveStreamDiagnostics => _t('保存诊断', 'Save diagnostics');
@@ -598,8 +598,24 @@ class S {
   String get devicesUsed => _t('已绑定设备', 'Linked devices');
   String get lock => _t('安全锁定', 'Lock app');
   String get help => _t('帮助与反馈', 'Help & feedback');
+  String get helpIntro => _t(
+    '到 GitHub 告诉我们，提交需要登录 GitHub。内容会公开，请不要写账号、设备码和 IP 地址。',
+    'Tell us on GitHub (sign-in required). Posts are public, so leave out accounts, device codes and IP addresses.',
+  );
+  String get helpKnownIssues => _t('查看已有问题', 'Browse existing issues');
+  String get helpKnownIssuesHint =>
+      _t('先搜一下，可能已经有解决办法', 'Search first; there may already be a fix');
+  String get helpReportBug => _t('报告问题', 'Report a problem');
+  String get helpReportBugHint =>
+      _t('会自动填好版本号和系统', 'Your app version and platform are filled in');
+  String get helpSuggest => _t('功能建议', 'Suggest a feature');
+  String get helpSuggestHint => _t('说说你想怎么用', 'Tell us how you would use it');
+  String get helpAsk => _t('使用提问', 'Ask a question');
+  String get helpAskHint => _t('不知道怎么设置或使用', 'Get help with setup or usage');
   String get licenses => _t('开源许可与署名', 'Licenses and credits');
-  String get fontNotice => _t('本软件使用 HarmonyOS Sans 字体', 'Uses HarmonyOS Sans fonts');
+  String get fontNotice => kIsWeb
+      ? _t('本软件使用 Noto Sans SC 字体', 'Uses Noto Sans SC fonts')
+      : _t('本软件使用 HarmonyOS Sans 字体', 'Uses HarmonyOS Sans fonts');
   String get about => _t('关于', 'About');
   String get updateWithdrawn =>
       _t('当前版本已撤回，请升级。', 'This version was withdrawn. Please update.');
@@ -651,8 +667,12 @@ class S {
   String get updateInstallFailed =>
       _t('安装更新失败，请重试。', 'The update could not be installed. Try again.');
   String get updateAdministrator => _t(
-    'Windows 后台服务正在运行。请以管理员身份重新打开开源远控后更新。',
-    'The Windows service is running. Reopen OpenRemote as administrator and try the update again.',
+    '请使用新版 Windows 安装程序升级或修复系统助手。',
+    'Run the latest Windows installer to upgrade or repair the system helper.',
+  );
+  String get updateNormalUser => _t(
+    '请以普通用户身份打开应用后更新。需要时，Windows 会请求管理员授权。',
+    'Open the app as a normal user. Windows will request approval if needed.',
   );
   String get updateIncompatible => _t(
     '安装包与当前应用标识或版本不兼容。',
@@ -726,10 +746,11 @@ class S {
   // Settings window
   String get security2 => _t('安全', 'Security');
   String get shortcuts => _t('快捷键', 'Shortcuts');
-  String reducedVideo(int height, int fps) => _t(
-    '网络较慢，已降至 ${height}p $fps 帧',
-    'Slow network · Reduced to ${height}p at $fps fps',
-  );
+  String reducedVideo(int height, int fps) =>
+      _t('网络较慢，已降至 ${height}p $fps 帧', 'Slow network · ${height}p at $fps fps');
+  String reducedFrameRate(int fps) => _t('网络较慢，已降至 $fps 帧', 'Slow network · $fps fps');
+  String get tryAutomaticResolution =>
+      _t('改用自动分辨率可能更流畅', 'Automatic resolution may be smoother');
 
   String get network => _t('网络', 'Network');
   String get closeWindow => _t('关闭主窗口时', 'When closing the window');
@@ -808,14 +829,17 @@ class S {
     '移除后将无法暂停隔空投送。需要管理员密码。',
     'Removing this helper disables pausing AirDrop and requires an administrator password.',
   );
-  String awdlWifiWarning({required bool local}) => local
+  String awdlRisk({required bool local}) => local
+      ? _t('本机的隔空投送可能导致远控卡顿', 'AirDrop on this Mac may cause stutter')
+      : _t('对方的隔空投送可能导致远控卡顿', 'AirDrop on the other Mac may cause stutter');
+  String awdlFix({required bool local}) => local
       ? _t(
-          '本机的隔空投送可能导致 Wi-Fi 远控卡顿。请插网线，或在「设置 → 通用」开启「远控时暂停隔空投送」。',
-          'AirDrop on this Mac may cause stutter over Wi-Fi. Connect Ethernet or enable “Pause AirDrop during remote sessions” in Settings → General.',
+          '可在「设置 → 通用」开启远控时暂停',
+          'Pause it during sessions in Settings → General',
         )
       : _t(
-          '对方 Mac 的隔空投送可能导致 Wi-Fi 远控卡顿。请在那台 Mac 插网线，或在「设置 → 通用」开启「远控时暂停隔空投送」。',
-          'AirDrop on the other Mac may cause stutter over Wi-Fi. On that Mac, connect Ethernet or enable “Pause AirDrop during remote sessions” in Settings → General.',
+          '可在对方「设置 → 通用」开启远控时暂停',
+          'Pause it during sessions in its Settings → General',
         );
   String get macWakePluggedIn => _t('仅接电时', 'Only on power adapter');
   String get macWakeAlways => _t('应用运行时', 'While Open Remote is running');
@@ -870,7 +894,9 @@ class S {
   String get disconnectedStatus => _t('未连接', 'Disconnected');
   String get waitingForReconnect => _t('已断开，等待重连', 'Disconnected, waiting for reconnection');
   String get reconnectingSession => _t('正在重新连接…', 'Reconnecting…');
-  String get initConnecting => _t('初始化连接', 'Connecting');
+  String get reconnectingTip =>
+      _t('网络恢复后会自动继续', 'Continues when the network is back');
+  String connectingTo(String device) => _t('正在连接 $device…', 'Connecting to $device…');
   String get waitingApproval =>
       _t('等待对方接受', 'Waiting for the other side to accept');
   String get remoteFailed => _t('连接失败', 'Connection failed');
@@ -918,10 +944,12 @@ class S {
   );
   String get enablePermissions => _t('去开启', 'Enable');
   String get hostPermissions => _t('被控权限', 'Permissions for being controlled');
+  String get repair => _t('修复', 'Repair');
+  String get helperReady => _t('已就绪', 'Ready');
   String get secureDesktop => _t('锁屏和系统弹窗', 'Lock screen and system prompts');
   String get secureDesktopHint => _t(
-    '安装系统服务后，远控时也能看到并操作锁屏、登录界面和 UAC 弹窗',
-    'With the system service, sessions can see and control the lock screen, sign-in screen and UAC prompts',
+    '安装系统助手后，远控时也能看到并操作锁屏、登录界面和 UAC 弹窗',
+    'With the system helper, sessions can see and control the lock screen, sign-in screen and UAC prompts',
   );
   String get install => _t('安装', 'Install');
   String get installFailed =>
@@ -1109,7 +1137,7 @@ class S {
       : _t('请在 macOS 安装器中确认安装。', 'Confirm the installation in macOS Installer.');
   String microphoneError(String? code) => switch (code) {
     'no-virtual-device' => _t(
-      '被控 Mac 需要安装 BlackHole 2ch，才能接收这台设备的麦克风声音。',
+      '被控 Mac 需先安装 BlackHole 2ch 虚拟麦克风',
       'Install BlackHole 2ch on the remote Mac to receive this device’s microphone audio.',
     ),
     'virtual-device-failed' => _t(
@@ -1117,7 +1145,7 @@ class S {
       'The remote Mac could not open BlackHole 2ch. Check for pending microphone permission dialogs on that Mac, then try again.',
     ),
     'windows-virtual-device-missing' => _t(
-      '被控 Windows 需要安装并启用 VB-CABLE，才能接收这台设备的麦克风声音。',
+      '被控 Windows 需先安装并启用 VB-CABLE',
       'Install and enable VB-CABLE on the remote Windows PC to receive this device’s microphone audio.',
     ),
     'windows-virtual-device-default-output' => _t(
@@ -1136,7 +1164,7 @@ class S {
       'Windows has not detected VB-CABLE yet. If you completed setup, restart Windows and try again.',
     ),
     'microphone-permission-denied' => _t(
-      '请在主控端的系统设置 → 隐私与安全性 → 麦克风中允许开源远控使用麦克风。',
+      '请在本机系统设置中允许开源远控用麦克风',
       'Allow Open Remote to use the microphone in System Settings → Privacy & Security → Microphone.',
     ),
     'microphone-capture-failed' => _t('无法使用主控端的麦克风', 'The local microphone could not be used.'),
@@ -1513,11 +1541,11 @@ class S {
   String get hardwareEncoderTag => _t('硬编', 'HW');
   String get videoColorError => _t('当前链路无法启用所选色彩模式', 'This connection could not use the selected colour mode');
   String get androidTrueColorUnavailable => _t(
-    '这台 Android 设备未通过 H.265 4:4:4 硬解检测',
+    '这台设备不支持 H.265 4:4:4 硬解',
     'This Android device did not pass the H.265 4:4:4 hardware decoding check',
   );
   String get trueColorUnavailable => _t(
-    '当前连接未协商到 H.265 4:4:4 硬编硬解',
+    '当前连接不支持 H.265 4:4:4',
     'This connection could not negotiate H.265 4:4:4 hardware encoding and decoding',
   );
   String get macHostTrueColorUnavailable => _t(
@@ -1550,7 +1578,7 @@ class S {
     'A video or display change is in progress. Try again shortly.',
   );
   String get videoCodecError => _t('无法切换编码方式', 'Could not change the video codec');
-  String get videoQualityTimeout => _t('被控端未确认画质调整，请稍后重试。', 'The remote device did not confirm the video change. Try again.');
+  String get videoQualityTimeout => _t('被控端未确认画质调整，请稍后重试', 'The remote device did not confirm the video change. Try again.');
   String get customBitrate => _t('自定义码率', 'Custom bitrate');
   String get systemActions => _t('系统操作', 'System actions');
   String get lockDesktop => _t('立即锁定桌面', 'Lock desktop now');
@@ -1849,8 +1877,8 @@ class S {
   );
   String get openSystemSettings => _t('打开系统设置', 'Open System Settings');
   String get sasNeedsService => _t(
-    '被控端需安装锁屏服务（设置 › 安全）',
-    'The remote needs the Open Remote service (Settings › Security)',
+    '被控端需安装系统助手（设置 › 安全）',
+    'The remote needs the system helper (Settings › Security)',
   );
 
   // Remote assist & favorite devices
@@ -2002,9 +2030,9 @@ class S {
   String get immersiveMouseLocked => _t('已锁定到画面', 'Locked to screen');
   String get immersiveMousePaused => _t('已暂停锁定', 'Lock paused');
   String get immersiveMouseOnToast =>
-      _t('沉浸式鼠标已开启（Ctrl+Alt+Enter 切换）', 'Immersive mouse on (Ctrl+Alt+Enter to toggle)');
+      _t('沉浸式鼠标已开启，Ctrl+Alt+Enter 切换', 'Immersive mouse on (Ctrl+Alt+Enter to toggle)');
   String get immersiveMouseOffToast =>
-      _t('沉浸式鼠标已暂停（Ctrl+Alt+Enter 恢复）', 'Immersive mouse paused (Ctrl+Alt+Enter to resume)');
+      _t('沉浸式鼠标已暂停，Ctrl+Alt+Enter 恢复', 'Immersive mouse paused (Ctrl+Alt+Enter to resume)');
   String get mouseSensitivity => _t('指针灵敏度', 'Pointer sensitivity');
   String get showMicInQuickBar => _t('在操作区快捷栏显示麦克风', 'Show microphone in quick bar');
   String get showMicInQuickBarHint => _t(

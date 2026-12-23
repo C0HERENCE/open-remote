@@ -957,7 +957,7 @@ class _OperationsSheet extends StatelessWidget {
                       open(panel.parent);
                     }
                   : stats.codecUnsupported(codec)
-                  ? () => session._showToast(s.codecUnsupported(videoCodecLabel(codec, s)))
+                  ? () => session._showError(s.codecUnsupported(videoCodecLabel(codec, s)))
                   : null,
             ),
         ]),

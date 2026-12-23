@@ -55,7 +55,13 @@ func (a *adaptation) reset(base hostio.QualityMessage, now time.Time) {
 			a.levels = append(a.levels, f)
 		}
 	}
+	// strategy: T10b
 	for _, box := range [][2]int{{2560, 1440}, {1920, 1080}, {1280, 720}} {
+		// Only the automatic setting may trade pixels. A size the user picked
+		// stays put, and a poor path costs frame rate and bitrate instead.
+		if base.FixedSize {
+			break
+		}
 		w, h := box[0], box[1]
 		if base.Height > base.Width {
 			w, h = h, w
@@ -92,6 +98,7 @@ func (a *adaptation) demand(i int, codec string) int {
 }
 
 func (a *adaptation) decide(now time.Time, codec string, x pressureSample) (senderFormat, bool) {
+	// strategy: T10a
 	if len(a.levels) == 0 || x.budget <= 0 || now.Before(a.retry) {
 		return senderFormat{}, false
 	}
@@ -236,6 +243,7 @@ func (s *hostSession) adaptSender(now time.Time, target, ceiling int, age time.D
 	pressure, clean := q.lastPressure.After(a.window), now.Before(q.cleanUntil)
 	q.mu.Unlock()
 	fresh := !first.IsZero() && now.Sub(last) <= 1500*time.Millisecond && !s.estimateStale
+	// strategy: T10c
 	if relay && fresh && !now.Before(a.retry) {
 		// This runs on the 250 ms sender tick, including during startup.
 		// An IDR emitted after a format switch drains at the paced rate; do not

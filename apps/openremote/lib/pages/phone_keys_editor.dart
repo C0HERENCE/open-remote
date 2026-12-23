@@ -109,7 +109,7 @@ extension _VirtualKeysEditor on _PhoneSessionPageState {
     final layout = editor.layout;
     final placed = editor.view;
     if (layout.controls.length > VKLayout.maxControls) {
-      _showToast(S.of(context).vkTooMany);
+      _showHint(S.of(context).vkTooMany);
       return;
     }
     // Start near the middle and step aside from controls already there.

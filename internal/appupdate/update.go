@@ -30,6 +30,8 @@ type plan struct {
 	Executable string
 	Previous   string
 	Version    string
+	Archive    string
+	Digest     string
 }
 
 func Run(ctx context.Context, args []string, output io.Writer) error {
@@ -44,6 +46,12 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return errors.New("desktop updates are unavailable on this platform")
+	}
+	if runtime.GOOS == "windows" && len(args) > 0 && args[0] == "elevated" {
+		return elevatedUpdate(args[1:])
+	}
+	if err := normalUser(); err != nil {
+		return err
 	}
 	if len(args) != 4 && len(args) != 5 {
 		return errors.New("invalid update command")
@@ -90,7 +98,7 @@ func stage(executable, archive, expected, version string) (dir string, err error
 	if err != nil {
 		return "", err
 	}
-	dir, err = os.MkdirTemp(filepath.Dir(root), stagePrefix)
+	dir, err = os.MkdirTemp(stageParent(root), stagePrefix)
 	if err != nil {
 		return "", err
 	}
@@ -110,7 +118,7 @@ func stage(executable, archive, expected, version string) (dir string, err error
 	if err = preflight(executable); err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(plan{Executable: executable, Previous: previous, Version: version})
+	data, err := json.Marshal(plan{Executable: executable, Previous: previous, Version: version, Archive: archive, Digest: digest})
 	if err != nil {
 		return "", err
 	}
@@ -133,7 +141,7 @@ func apply(ctx context.Context, dir string, pid int, download string) error {
 	if err != nil {
 		return err
 	}
-	if filepath.Dir(dir) != filepath.Dir(root) || !strings.HasPrefix(filepath.Base(dir), stagePrefix) {
+	if filepath.Dir(dir) != stageParent(root) || !strings.HasPrefix(filepath.Base(dir), stagePrefix) {
 		return errors.New("invalid update staging path")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -155,7 +163,7 @@ func apply(ctx context.Context, dir string, pid int, download string) error {
 		if err := validate(staged.Executable, payload, staged.Version); err != nil {
 			return err
 		}
-		return replace(staged.Executable, payload, func() error {
+		return replaceUpdate(staged, payload, func() error {
 			return relaunch(staged.Executable, download, false)
 		})
 	}()
@@ -167,7 +175,7 @@ func apply(ctx context.Context, dir string, pid int, download string) error {
 	if !errors.Is(err, errRecovery) {
 		_ = os.RemoveAll(dir)
 	}
-	return errors.Join(err, relaunch(staged.Executable, download, true))
+	return errors.Join(err, relaunchFailure(staged.Executable, download, err))
 }
 
 var errRecovery = errors.New("update rollback needs recovery")

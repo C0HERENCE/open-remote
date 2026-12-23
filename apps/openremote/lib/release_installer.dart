@@ -365,9 +365,11 @@ class ReleaseInstaller {
     if (result.exitCode != 0) {
       final output = result.stderr.toString();
       throw PlatformException(
-        code: output.contains('update_requires_administrator')
-            ? 'update_requires_administrator'
-            : 'update_install_failed',
+        code: const [
+          'update_requires_administrator',
+          'update_reinstall_required',
+          'update_normal_user_required',
+        ].firstWhere(output.contains, orElse: () => 'update_install_failed'),
         message: output.trim(),
       );
     }

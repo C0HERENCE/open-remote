@@ -57,6 +57,7 @@ func newFrameQueue(emit func([]byte, time.Time)) *frameQueue {
 // push reports false when it dropped the backlog: later pictures then need a
 // key picture.
 func (q *frameQueue) push(now time.Time, data []byte, first time.Time) bool {
+	// strategy: V4
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.frames) > 0 && now.Sub(q.frames[0].queued) > decoderBacklogLimit {

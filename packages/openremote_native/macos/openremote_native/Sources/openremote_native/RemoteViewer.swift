@@ -42,6 +42,7 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
   private let registry: FlutterTextureRegistry
   private let lock = NSLock()
   private var latest: CVPixelBuffer?
+  private var cachedBgra: (publication: Int, buffer: CVPixelBuffer)?
   private var colorShown: (() -> Void)?
   private var published = 0
   private var active = true
@@ -122,6 +123,21 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
     if let shown = colorShown {
       colorShown = nil
       DispatchQueue.main.async(execute: shown)
+    }
+    if CVPixelBufferIsPlanar(latest) {
+      let key = fifo ? shownPublication : published
+      if let cached = cachedBgra, cached.publication == key {
+        return Unmanaged.passRetained(cached.buffer)
+      }
+      let source = latest
+      lock.unlock()
+      let converted = RemoteNativeVideo.convertNV12ToBGRA(source)
+      lock.lock()
+      if let converted {
+        if active { cachedBgra = (key, converted) }
+        return Unmanaged.passRetained(converted)
+      }
+      return nil
     }
     return Unmanaged.passRetained(latest)
   }
@@ -242,6 +258,7 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
         return
       }
     }
+    // strategy: M7
     if fifo {
       pending.append((image, published, colorShown, .now(), timing))
       if pending.count > 2 { pending.removeFirst() }
@@ -271,6 +288,7 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
 
   // The platform thread only needs one wakeup for the frames still available.
   private func scheduleTextureNotificationLocked() {
+    // strategy: M8
     guard !textureNotificationPending else { return }
     textureNotificationPending = true
     let platform = CFRunLoopGetMain()
@@ -354,7 +372,13 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
     let width = CVPixelBufferGetWidth(buffer)
     let height = CVPixelBufferGetHeight(buffer)
     guard width > 0, height > 0 else { return nil }
-    let ciImage = CIImage(cvPixelBuffer: buffer)
+    let renderBuffer: CVPixelBuffer
+    if CVPixelBufferIsPlanar(buffer), let converted = RemoteNativeVideo.convertNV12ToBGRA(buffer) {
+      renderBuffer = converted
+    } else {
+      renderBuffer = buffer
+    }
+    let ciImage = CIImage(cvPixelBuffer: renderBuffer)
     let context = CIContext(options: nil)
     guard let cgImage = context.createCGImage(ciImage, from: CGRect(x: 0, y: 0, width: width, height: height)) else {
       return nil
@@ -374,6 +398,7 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
     active = false
     native?.clear(stop: true)
     latest = nil
+    cachedBgra = nil
     pending.removeAll()
     colorShown = nil
     frameTiming = nil
@@ -509,6 +534,7 @@ final class RemoteViewerSession {
     let audio = self.audio
     let multiScreen = self.multiScreen
     let windowViewer = self.windowViewer
+    // strategy: S5
     DispatchQueue.global(qos: .userInteractive).async { [weak self] in
       let render: (CVPixelBuffer) -> Void = { image in
         texture.publish(image)
@@ -517,6 +543,9 @@ final class RemoteViewerSession {
       let decoder = VideoDecoder(onImage: render)
       let av1Decoder = AV1VideoDecoder(onImage: render)
       var colorDecoder: VideoDecoder?
+      let useNativeNV12 = texture.nativeVideo != nil
+      decoder.preferNativeNV12 = useNativeNV12
+      av1Decoder.preferNativeNV12 = useNativeNV12
       var hdrSerial: UInt32 = 0
       var hdrTrack = false
       var decodedColor = false

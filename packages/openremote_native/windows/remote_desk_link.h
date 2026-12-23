@@ -83,7 +83,8 @@ class DeskLink {
   using Handler = std::function<void(const flutter::EncodableMap&)>;
   using Video = std::function<bool(uint8_t, const uint8_t*, size_t)>;
 
-  static std::shared_ptr<DeskLink> Open(Video video, std::chrono::milliseconds hello_wait);
+  static std::shared_ptr<DeskLink> Open(Video video, bool control, std::chrono::milliseconds hello_wait);
+  bool Control() const { return control_; }
   ~DeskLink();
 
   bool Send(const flutter::EncodableMap& command);
@@ -106,11 +107,14 @@ class DeskLink {
   void Close();
 
  private:
-  DeskLink(HANDLE pipe, Video video) : pipe_(pipe), video_(std::move(video)) {}
+  DeskLink(HANDLE pipe, Video video, DWORD helper, bool control)
+      : pipe_(pipe), video_(std::move(video)), helper_(helper), control_(control) {}
   static void Read(std::weak_ptr<DeskLink> weak, HANDLE pipe);
 
   HANDLE pipe_;
   Video video_;
+  const DWORD helper_;
+  const bool control_;
   std::mutex write_;
   std::atomic<bool> closed_{false};
   std::atomic<bool> supports_color_{false};

@@ -93,6 +93,7 @@ func (p *measuredPacer) setCeiling(video int, direct bool) {
 }
 
 func (p *measuredPacer) updateProbeUntilLocked() {
+	// strategy: T7
 	goal := bandwidthForVideo(max(p.demand, p.nextDemand))
 	if p.direct && p.ceiling >= hostio.DefaultVideoBitrate && goal > 0 {
 		goal = max(goal, min(p.ceiling, p.ceiling*2/3))
@@ -106,6 +107,7 @@ func (p *measuredPacer) updateProbeUntilLocked() {
 func (p *measuredPacer) senderPathVideoBudget() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// strategy: T8
 	rate := p.senderPathRateLocked()
 	q := p.bounded
 	q.mu.Lock()

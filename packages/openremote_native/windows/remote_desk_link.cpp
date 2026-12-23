@@ -7,7 +7,7 @@
 
 #include <chrono>
 #include <cstdio>
-#include <random>
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -17,7 +17,9 @@
 #include "remote_channel_internal.h"
 #include "remote_json.h"
 #include "remote_media.h"
+#include "remote_desk_policy.h"
 #include "remote_pipe.h"
+#include "remote_sas.h"
 
 namespace openremote_native {
 
@@ -27,82 +29,44 @@ using channel_internal::kVideo;
 using channel_internal::kVideoAV1;
 using channel_internal::RemoteLog;
 using channel_internal::V;
-using channel_internal::Wide;
 using channel_internal::Utf8;
 using flutter::EncodableMap;
 using flutter::EncodableValue;
 
-std::shared_ptr<DeskLink> DeskLink::Open(Video video, std::chrono::milliseconds hello_wait) {
-  HANDLE service = ::CreateFileW(L"\\\\.\\pipe\\openremote-service", GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                 OPEN_EXISTING, 0, nullptr);
-  if (service == INVALID_HANDLE_VALUE) return nullptr;
-  std::string id;
-  {
-    std::random_device random;
-    char hex[9];
-    for (int i = 0; i < 4; ++i) {
-      std::snprintf(hex, sizeof(hex), "%08x", random());
-      id += hex;
-    }
-  }
-  const std::wstring name = L"\\\\.\\pipe\\openremote-desk-" + Wide(id);
-  HANDLE pipe = ::CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1,
-                                   1 << 20, 1 << 16, 0, nullptr);
-  if (pipe == INVALID_HANDLE_VALUE) {
-    ::CloseHandle(service);
-    return nullptr;
-  }
-  // Ask the service for a helper that connects to [name].
-  const std::string request = "{\"desk\":\"\\\\\\\\.\\\\pipe\\\\openremote-desk-" + id + "\"}\n";
-  DWORD wrote = 0;
-  std::string reply;
-  if (::WriteFile(service, request.data(), static_cast<DWORD>(request.size()), &wrote, nullptr)) {
-    char buffer[256];
-    DWORD got = 0;
-    while (reply.find('\n') == std::string::npos && ::ReadFile(service, buffer, sizeof(buffer), &got, nullptr) &&
-           got > 0) {
-      reply.append(buffer, got);
-    }
-  }
-  ::CloseHandle(service);
+std::shared_ptr<DeskLink> DeskLink::Open(Video video, bool control, std::chrono::milliseconds hello_wait) {
+  const auto reply = service_pipe::Call(control ? R"({"desk":"control"})" : R"({"desk":"view"})");
+  if (reply.empty()) return nullptr;
   auto answer = json::Parse(reply.substr(0, reply.find('\n')));
   const auto* map = answer ? std::get_if<EncodableMap>(&*answer) : nullptr;
-  if (!map || json::Num(*map, "pid") <= 0) {
+  if (!map || json::Num(*map, "version") != 2 || json::Num(*map, "pid") <= 0 ||
+      json::Num(*map, "handle") <= 0) {
     RemoteLog(("desk helper refused: " + reply).c_str());
-    ::CloseHandle(pipe);
+    service_pipe::WarnIncompatible();
     return nullptr;
   }
-  // Wait (at most 5 s) for it to connect.
-  OVERLAPPED ov{};
-  ov.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  bool connected = ::ConnectNamedPipe(pipe, &ov) != 0;
-  if (!connected) {
-    const DWORD error = ::GetLastError();
-    if (error == ERROR_PIPE_CONNECTED) {
-      connected = true;
-    } else if (error == ERROR_IO_PENDING) {
-      DWORD ignored = 0;
-      connected = ::WaitForSingleObject(ov.hEvent, 5000) == WAIT_OBJECT_0 &&
-                  ::GetOverlappedResult(pipe, &ov, &ignored, FALSE);
-      if (!connected) {
-        ::CancelIoEx(pipe, &ov);
-        ::GetOverlappedResult(pipe, &ov, &ignored, TRUE);
-      }
-    }
-  }
-  ::CloseHandle(ov.hEvent);
-  if (!connected) {
+  // The service has already connected and checked its SYSTEM child. It
+  // transferred the server handle directly to this process.
+  const DWORD helper = static_cast<DWORD>(json::Num(*map, "pid"));
+  HANDLE pipe = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(json::Num(*map, "handle")));
+  ULONG peer = 0;
+  if (!::GetNamedPipeClientProcessId(pipe, &peer) || peer != helper) {
     ::CloseHandle(pipe);
-    RemoteLog("desk helper did not connect");
+    service_pipe::WarnIncompatible();
     return nullptr;
   }
-  auto link = std::shared_ptr<DeskLink>(new DeskLink(pipe, std::move(video)));
+  auto link = std::shared_ptr<DeskLink>(new DeskLink(pipe, std::move(video), helper, control));
   std::weak_ptr<DeskLink> weak = link;
   link->reader_ = std::thread([weak, pipe] { Read(weak, pipe); });
   {
     std::unique_lock<std::mutex> lock(link->handshake_mutex_);
-    link->handshake_.wait_for(lock, hello_wait, [&] { return link->hello_received_ || !link->IsOpen(); });
+    link->handshake_.wait_for(lock, (std::max)(hello_wait, std::chrono::milliseconds(2000)),
+                              [&] { return link->hello_received_ || !link->IsOpen(); });
+    if (!link->hello_received_) {
+      lock.unlock();
+      link->Close();
+      service_pipe::WarnIncompatible();
+      return nullptr;
+    }
   }
   if (!link->IsOpen()) return nullptr;
   RemoteLog("desk helper connected");
@@ -130,6 +94,16 @@ bool DeskLink::Unlock(const EncodableMap& request, Handler reply) {
 }
 
 bool DeskLink::Send(const EncodableMap& command) {
+  const auto kind = json::Str(command, "kind");
+  if (!AllowsDeskCommand(control_, kind)) return false;
+  if (kind == "input") {
+    const auto* input = json::Map(command, "input");
+    if (input && json::Str(*input, "kind") == "sas") {
+      if (closed_) return false;
+      sas::Send(helper_);
+      return true;
+    }
+  }
   const std::string text = json::Stringify(EncodableValue(command));
   const size_t size = text.size();
   uint8_t header[5] = {kCommand, static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
@@ -209,9 +183,10 @@ void DeskLink::Read(std::weak_ptr<DeskLink> weak, HANDLE pipe) {
       const auto* event = value ? std::get_if<EncodableMap>(&*value) : nullptr;
       if (!event) continue;
       const auto kind = json::Str(*event, "kind");
-      if (kind == "desk-capabilities" || kind == "desktop") {
+      if (kind == "desk-capabilities") {
         std::lock_guard<std::mutex> lock(self->handshake_mutex_);
-        if (kind == "desk-capabilities") {
+        if (json::Num(*event, "protocol") != 2 || json::Bool(*event, "control") != self->control_) break;
+        {
           self->supports_multiscreen_ = json::Bool(*event, "multiScreen");
           self->supports_window_target_ = json::Bool(*event, "windowTarget");
           self->supports_capture_drain_ = json::Bool(*event, "captureDrain");

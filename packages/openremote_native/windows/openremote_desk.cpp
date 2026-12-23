@@ -9,7 +9,7 @@
 // controlled. Started by the OpenRemote service (`open-remote service`) for the
 // app's host session, which it serves over a named pipe:
 //
-//   OpenRemoteDesktopHelper.exe <pipe name>
+//   OpenRemoteDesktopHelper.exe --protected-v2 <service pipe> <view|control> <service PID>
 //
 // Pipe frames are the helper protocol's (1 byte kind, 4 bytes big-endian
 // size): video (1) from here; commands (3) both ways, as JSON objects:
@@ -32,6 +32,8 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
+#include <cwchar>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -42,6 +44,7 @@
 #include "remote_json.h"
 #include "remote_media.h"
 #include "remote_multiscreen_capture.h"
+#include "remote_desk_policy.h"
 #include "remote_pipe.h"
 #include "remote_unlock.h"
 
@@ -205,7 +208,11 @@ class InputThread {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  if (argc < 2) return 2;
+  if (argc != 5 || wcscmp(argv[1], L"--protected-v2") != 0) return 2;
+  const bool control = wcscmp(argv[3], L"control") == 0;
+  if (!control && wcscmp(argv[3], L"view") != 0) return 2;
+  const DWORD service_pid = std::wcstoul(argv[4], nullptr, 10);
+  if (!service_pid) return 2;
   {
     wchar_t data[MAX_PATH] = {};
     if (::GetEnvironmentVariableW(L"ProgramData", data, MAX_PATH) > 0 &&
@@ -218,10 +225,10 @@ int wmain(int argc, wchar_t** argv) {
   AttachToInputDesktop();
   HANDLE handle = INVALID_HANDLE_VALUE;
   for (int i = 0; i < 50 && handle == INVALID_HANDLE_VALUE; ++i) {
-    handle = ::CreateFileW(argv[1], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED,
-                           nullptr);
+    handle = ::CreateFileW(argv[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
-      if (::GetLastError() == ERROR_PIPE_BUSY) ::WaitNamedPipeW(argv[1], 200);
+      if (::GetLastError() == ERROR_PIPE_BUSY) ::WaitNamedPipeW(argv[2], 200);
       ::Sleep(100);
     }
   }
@@ -230,11 +237,20 @@ int wmain(int argc, wchar_t** argv) {
     if (com_ok) ::CoUninitialize();
     return 3;
   }
+  // The service hands the server end to a lower-integrity client. Never
+  // let that endpoint impersonate this SYSTEM token.
+  ULONG server = 0;
+  if (!::GetNamedPipeServerProcessId(handle, &server) || server != service_pid) {
+    ::CloseHandle(handle);
+    if (com_ok) ::CoUninitialize();
+    return 3;
+  }
   DeskLog("connected, input desktop " + InputDesktopName());
   auto pipe = std::make_shared<Pipe>(handle);
   pipe->Json({{V("kind"), V("desk-capabilities")},
+              {V("protocol"), EncodableValue(2)}, {V("control"), EncodableValue(control)},
               {V("displayTarget"), EncodableValue(true)}, {V("displaySwitch"), EncodableValue(true)},
-              {V("sessionUnlock"), EncodableValue(true)}, {V("av1"), EncodableValue(true)},
+              {V("sessionUnlock"), EncodableValue(control)}, {V("av1"), EncodableValue(true)},
               {V("bitrateConfirmation"), EncodableValue(true)}, {V("hevcColor"), EncodableValue(true)},
               {V("multiScreen"), EncodableValue(true)},
               {V("captureDrain"), EncodableValue(true)},
@@ -271,6 +287,10 @@ int wmain(int argc, wchar_t** argv) {
     const auto* command = std::get_if<EncodableMap>(&*value);
     if (!command) continue;
     const std::string what = json::Str(*command, "kind");
+    if (!AllowsDeskCommand(control, what)) {
+      ::SecureZeroMemory(body.data(), body.size());
+      continue;
+    }
     if (what != "input") DeskLog("command " + what);
     if (what == "start") {
       if (streamer) streamer->Stop();

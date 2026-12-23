@@ -263,7 +263,7 @@ class SessionCoordinator extends ChangeNotifier {
   VoidCallback? onDisconnect;
   VoidCallback? onTargetReconfigured;
   VoidCallback? onMenuCloseRequested;
-  void Function(String message, {String? actionLabel, VoidCallback? onAction})? onToast;
+  void Function(String message, {bool error, String? actionLabel, VoidCallback? onAction})? onToast;
   void Function(String viewportId, ViewportKind kind, int slot, int epoch)?
   onChildViewportAttached;
   ViewportMetricsHandler? onChildViewportMetrics;
@@ -577,6 +577,7 @@ class SessionCoordinator extends ChangeNotifier {
           }.contains(error);
           onToast?.call(
             s.microphoneError(error),
+            error: true,
             actionLabel: install ? s.micInstallButton : null,
             onAction: install ? () => toggleMicrophone(installDriver: true) : null,
           );

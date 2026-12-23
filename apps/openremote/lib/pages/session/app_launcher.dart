@@ -8,9 +8,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_client/openremote_client.dart';
 import 'package:openremote_native/openremote_native.dart';
-import 'package:openremote_ui/openremote_ui.dart';
 
 import '../../strings.dart';
+import 'session_hint.dart';
 
 /// Holds a launch intent while the host decides whether to grant control.
 class SessionAppLauncher extends ChangeNotifier {
@@ -176,22 +176,18 @@ class SessionLaunchNotice extends StatelessWidget {
     builder: (context, _) {
       final notice = launcher.notice;
       if (notice == null) return const SizedBox.shrink();
+      final kind = const {'launched', 'activated', 'launched_locked'}.contains(notice.$2)
+          ? SessionHintKind.success
+          : SessionHintKind.error;
       return IgnorePointer(
         child: SafeArea(
           minimum: const EdgeInsets.only(bottom: 54, left: 16, right: 16),
           child: Align(
             alignment: Alignment.bottomCenter,
-            child: ORGlass.popover(
+            child: SessionHintCard(
               key: noticeKey,
-              padding: const EdgeInsets.symmetric(
-                vertical: 9,
-                horizontal: 16,
-              ),
-              child: Text(
-                S.of(context).launchStatus(notice.$1.name, notice.$2),
-                style: context.or.text.body.copyWith(color: context.or.colors.textPrimary),
-                textAlign: TextAlign.center,
-              ),
+              leading: Icon(kind.icon, size: 16, color: kind.color),
+              text: S.of(context).launchStatus(notice.$1.name, notice.$2),
             ),
           ),
         ),

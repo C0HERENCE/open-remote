@@ -20,6 +20,7 @@ func (p *senderPacer) repairFraction() float64 {
 }
 
 func (p *senderPacer) reserveFEC(now time.Time, bytes int) bool {
+	// strategy: T13
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.accrue(now)
@@ -36,6 +37,7 @@ func (p *senderPacer) reserveFEC(now time.Time, bytes int) bool {
 
 // Use one clock for local reference loss and remote PLI/FIR requests.
 func (p *senderPacer) allowKey(now time.Time) bool {
+	// strategy: T14
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// Expire a stranded keyRequested flag if the encoder dropped a ForceKeyFrame.
