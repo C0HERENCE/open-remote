@@ -191,6 +191,7 @@ func (s *hostSession) applyBitrate() {
 	}
 	// Do not turn dispersion noise into a costly hardware retarget.
 	// The wire budget still changes immediately on every report.
+	// strategy: T9
 	falling := target < s.rateBaseline && (target*100 < s.rateBaseline*97 || loss >= 20 || s.rateBaseline > ceiling || queued*8000 > int64(target)*100)
 	change := falling || (target > s.rateBaseline*105/100 || target == ceiling && target > s.rateBaseline) && now.Sub(s.lastChange) >= 250*time.Millisecond
 	if s.qualityReady && !s.rateConfirmed {

@@ -43,9 +43,9 @@ class _StatusOverlay extends StatelessWidget {
     final title =
         update?.label ??
         switch (phase) {
-          RemotePhase.switching => reconnectLabel,
+          RemotePhase.switching => s.reconnectingSession,
           RemotePhase.connecting =>
-            reconnecting ? s.reconnectingSession : '正在连接 $deviceName…',
+            reconnecting ? s.reconnectingSession : s.connectingTo(deviceName),
           RemotePhase.waiting => '等待 $deviceName 同意…',
           RemotePhase.failed => connectionMessage(error ?? '连接失败'),
           RemotePhase.ended => error ?? '远程连接已结束',
@@ -60,15 +60,7 @@ class _StatusOverlay extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (busy && update?.progress == null)
-                ORLoadingState(
-                  padding: EdgeInsets.zero,
-                  size: 28,
-                  strokeWidth: 2.5,
-                  color: Colors.white,
-                  textColor: Colors.white,
-                  textStyle: t.bodyStrong,
-                  message: title,
-                )
+                SessionConnectingCard(label: title)
               else ...[
                 if (!busy)
                   Icon(

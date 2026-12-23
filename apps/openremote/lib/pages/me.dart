@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 
+import '../dialogs/help_feedback.dart';
 import '../dialogs/update_about_dialogs.dart';
 import '../file_transfer/mobile_downloads.dart';
 import '../state.dart';
@@ -131,6 +132,11 @@ class MePage extends StatelessWidget {
                 dividerIndent: ORListRow.plainIconIndent,
                 children: [
                   row(ORIcons.settings, s.settings, onTap: openSettings),
+                  row(
+                    AppIcons.help,
+                    s.help,
+                    onTap: () => unawaited(showHelpFeedback(context)),
+                  ),
                   ORListRow(
                     icon: AppIcons.info,
                     plainIcon: true,

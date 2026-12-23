@@ -17,7 +17,6 @@
 #include <memory>
 #include <string>
 #include <thread>
-#include <string_view>
 #include <vector>
 
 #include "remote_channel_internal.h"
@@ -30,15 +29,6 @@
 #include "remote_unlock_vault.h"
 
 namespace openremote_native {
-
-// Match the display name written by internal/winsvc/winsvc_windows.go.
-static constexpr bool ServiceNeedsUpdate(std::wstring_view name, bool path_changed) {
-  return path_changed || name != L"Open Remote Service";
-}
-
-static_assert(!ServiceNeedsUpdate(L"Open Remote Service", false));
-static_assert(ServiceNeedsUpdate(L"Open Remote Service", true));
-static_assert(ServiceNeedsUpdate(L"OpenRemoteService", false));
 
 using channel_internal::EventSink;
 using channel_internal::HelperPath;
@@ -130,7 +120,7 @@ void RemoteChannel::Handle(const flutter::MethodCall<EncodableValue>& call,
 
   if (method == "hostService") {
     // The OpenRemote service (lock screen, sign-in screen, UAC prompts).
-    bool installed = false, running = false, needs_update = false, executable_changed = false;
+    bool installed = false, running = false, needs_update = false, path_changed = false;
     if (SC_HANDLE manager = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
       if (SC_HANDLE service = ::OpenServiceW(manager, L"OpenRemote", SERVICE_QUERY_STATUS)) {
         installed = true;
@@ -138,6 +128,7 @@ void RemoteChannel::Handle(const flutter::MethodCall<EncodableValue>& call,
         running = ::QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_RUNNING;
         ::CloseServiceHandle(service);
       }
+      needs_update = installed;
       if (installed) {
         if (SC_HANDLE service = ::OpenServiceW(manager, L"OpenRemote", SERVICE_QUERY_CONFIG)) {
           DWORD bytes = 0;
@@ -148,9 +139,25 @@ void RemoteChannel::Handle(const flutter::MethodCall<EncodableValue>& call,
             int count = 0;
             LPWSTR* service_args = ::CommandLineToArgvW(config->lpBinaryPathName, &count);
             const auto helper = HelperPath();
-            executable_changed = service_args && count > 0 && !helper.empty() &&
-                ::CompareStringOrdinal(service_args[0], -1, helper.c_str(), -1, TRUE) != CSTR_EQUAL;
-            needs_update = ServiceNeedsUpdate(config->lpDisplayName ? config->lpDisplayName : L"", executable_changed);
+            const bool display_name_matches = config->lpDisplayName &&
+                ::CompareStringOrdinal(config->lpDisplayName, -1, L"OpenRemoteService v2", -1, FALSE) == CSTR_EQUAL;
+            // A protected copy carries the original helper path as its last
+            // argument. It is only an identity, never a command to execute.
+            const bool valid = service_args && (count == 3 || count == 4) &&
+                wcscmp(service_args[1], L"service") == 0 && wcscmp(service_args[2], L"run") == 0;
+            const bool matches = valid && !helper.empty() &&
+                ::CompareStringOrdinal(service_args[count == 4 ? 3 : 0], -1,
+                                       helper.c_str(), -1, TRUE) == CSTR_EQUAL;
+            path_changed = valid && !helper.empty() && !matches;
+            needs_update = !display_name_matches || !matches;
+            if (!needs_update && count == 4) {
+              WIN32_FILE_ATTRIBUTE_DATA installed_file{}, local{};
+              needs_update = !::GetFileAttributesExW(service_args[0], GetFileExInfoStandard, &installed_file) ||
+                  !::GetFileAttributesExW(helper.c_str(), GetFileExInfoStandard, &local) ||
+                  installed_file.nFileSizeLow != local.nFileSizeLow ||
+                  installed_file.nFileSizeHigh != local.nFileSizeHigh ||
+                  ::CompareFileTime(&installed_file.ftLastWriteTime, &local.ftLastWriteTime) < 0;
+            }
             if (service_args) ::LocalFree(service_args);
           }
           ::CloseServiceHandle(service);
@@ -162,7 +169,7 @@ void RemoteChannel::Handle(const flutter::MethodCall<EncodableValue>& call,
                                                 {V("installed"), EncodableValue(installed)},
                                                 {V("running"), EncodableValue(running)},
                                                 {V("needsUpdate"), EncodableValue(needs_update)},
-                                                {V("pathChanged"), EncodableValue(executable_changed)},
+                                                {V("pathChanged"), EncodableValue(path_changed)},
                                                 {V("virtualDisplay"), EncodableValue(virtual_display::Installed())}}));
     return;
   }

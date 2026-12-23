@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../file_transfer/transfer_locations.dart';
 import '../../strings.dart';
+import 'session_hint.dart';
 import 'stream_stall_monitor.dart';
 
 /// An in-session popup, so the viewer can continue using the remote screen.
@@ -122,68 +123,73 @@ class _StreamStallPopupState extends State<StreamStallPopup> {
       final reason = widget.monitor.notice;
       if (reason == null) return const SizedBox.shrink();
       final s = S.of(context);
-      final colors = context.or.colors;
       final text = context.or.text;
       final saved = _savedLocation;
       return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: ORGlass.popover(
-            key: widget.cardKey,
-            padding: const EdgeInsets.all(ORSpace.md),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    reason == StreamStallReason.bandwidthDrop
-                        ? s.streamBandwidthDropped
-                        : s.streamStallDetected,
-                    style: text.bodyStrong.copyWith(color: colors.textPrimary),
+        child: SessionCardSurface(
+          key: widget.cardKey,
+          maxWidth: 340,
+          padding: const EdgeInsets.all(ORSpace.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    SessionHintKind.network.icon,
+                    size: 16,
+                    color: SessionHintKind.network.color,
                   ),
-                ),
-                const SizedBox(height: ORSpace.xs),
-                Text(
-                  saved != null
-                      ? s.streamDiagnosticsSaved(saved)
-                      : _failed
-                      ? s.streamDiagnosticsFailed
-                      : s.streamStallDetails,
-                  style: text.body.copyWith(color: colors.textSecondary),
-                ),
-                const SizedBox(height: ORSpace.sm),
-                Wrap(
-                  spacing: ORSpace.sm,
-                  runSpacing: ORSpace.xs,
-                  children: [
-                    if (saved == null)
-                      ORButton(
-                        label: _saving
-                            ? s.savingStreamDiagnostics
-                            : s.saveStreamDiagnostics,
-                        size: ORButtonSize.small,
-                        onPressed: _saving ? null : _save,
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        reason == StreamStallReason.bandwidthDrop
+                            ? s.streamBandwidthDropped
+                            : s.streamStallDetected,
+                        style: text.bodyStrong.copyWith(fontSize: 13, color: Colors.white),
                       ),
-                    ORButton(
-                      label: s.close,
-                      size: ORButtonSize.small,
-                      variant: ORButtonVariant.secondary,
-                      onPressed: _saving
-                          ? null
-                          : () {
-                              setState(() {
-                                _savedLocation = null;
-                                _failed = false;
-                              });
-                              widget.monitor.dismiss();
-                            },
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: ORSpace.xs),
+              Text(
+                saved != null
+                    ? s.streamDiagnosticsSaved(saved)
+                    : _failed
+                    ? s.streamDiagnosticsFailed
+                    : s.streamStallDetails,
+                style: text.body.copyWith(fontSize: 12, color: Colors.white),
+              ),
+              const SizedBox(height: ORSpace.sm),
+              Wrap(
+                spacing: ORSpace.sm,
+                runSpacing: ORSpace.xs,
+                children: [
+                  if (saved == null)
+                    SessionCardButton(
+                      label: _saving ? s.savingStreamDiagnostics : s.saveStreamDiagnostics,
+                      onTap: _saving ? null : _save,
+                    ),
+                  SessionCardButton(
+                    label: s.close,
+                    onTap: _saving
+                        ? null
+                        : () {
+                            setState(() {
+                              _savedLocation = null;
+                              _failed = false;
+                            });
+                            widget.monitor.dismiss();
+                          },
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       );

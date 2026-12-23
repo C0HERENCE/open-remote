@@ -17,6 +17,8 @@
 #include <wmcodecdsp.h>
 #include <d3d11_1.h>
 
+#include "gpu_nv12_shader.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -94,13 +96,186 @@ bool DirectRuntimePresent(EncoderBackend backend) {
 
 // MARK: - GPU BGRA to NV12
 
+void GpuNv12::ResetShader() {
+  shader_ready_ = false;
+  shader_checked_ = false;
+  using_shader_ = false;
+  cs_direct_.Reset();
+  cs_scale_.Reset();
+  sampler_.Reset();
+  cbuffer_.Reset();
+  input_srv_.Reset();
+  retained_srv_.Reset();
+  for (auto& view : y_uavs_) view.Reset();
+  for (auto& view : uv_uavs_) view.Reset();
+}
+
+bool GpuNv12::UseShaderFor(DXGI_FORMAT format) const {
+  return shader_ready_ && color_ == 0 &&
+         (format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM);
+}
+
+bool GpuNv12::InitShader() {
+  ResetShader();
+  if (color_ != 0 || width_ <= 0 || height_ <= 0 || (width_ & 1) || (height_ & 1)) return false;
+  if (device_->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) return false;
+  if (FAILED(device_->CreateComputeShader(kGpuNv12CsDirect, sizeof(kGpuNv12CsDirect), nullptr, &cs_direct_)) ||
+      FAILED(device_->CreateComputeShader(kGpuNv12CsScale, sizeof(kGpuNv12CsScale), nullptr, &cs_scale_))) {
+    ResetShader();
+    return false;
+  }
+  D3D11_SAMPLER_DESC sdesc{};
+  sdesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+  sdesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sdesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sdesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+  sdesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+  sdesc.MaxLOD = D3D11_FLOAT32_MAX;
+  if (FAILED(device_->CreateSamplerState(&sdesc, &sampler_))) {
+    ResetShader();
+    return false;
+  }
+  D3D11_BUFFER_DESC cdesc{};
+  cdesc.ByteWidth = sizeof(uint32_t) * 8;
+  cdesc.Usage = D3D11_USAGE_DEFAULT;
+  cdesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+  if (FAILED(device_->CreateBuffer(&cdesc, nullptr, &cbuffer_))) {
+    ResetShader();
+    return false;
+  }
+  for (int i = 0; i < kRing; ++i) {
+    D3D11_TEXTURE2D_DESC td{};
+    ring_[i]->GetDesc(&td);
+    if ((td.BindFlags & D3D11_BIND_UNORDERED_ACCESS) == 0) {
+      ResetShader();
+      return false;
+    }
+    D3D11_UNORDERED_ACCESS_VIEW_DESC y_desc{};
+    y_desc.Format = DXGI_FORMAT_R8_UNORM;
+    y_desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC uv_desc{};
+    uv_desc.Format = DXGI_FORMAT_R8G8_UNORM;
+    uv_desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+    if (FAILED(device_->CreateUnorderedAccessView(ring_[i].Get(), &y_desc, &y_uavs_[i])) ||
+        FAILED(device_->CreateUnorderedAccessView(ring_[i].Get(), &uv_desc, &uv_uavs_[i]))) {
+      ResetShader();
+      return false;
+    }
+  }
+  shader_ready_ = true;
+  return true;
+}
+
+bool GpuNv12::ShaderAccurate() {
+  // 8x8 blocks, so samples in a block's middle never mix two colors.
+  static constexpr uint8_t kColors[16][3] = {
+      {0, 0, 0},     {255, 255, 255}, {255, 0, 0},   {0, 255, 0},   {0, 0, 255},     {255, 255, 0},
+      {0, 255, 255}, {255, 0, 255},   {16, 16, 16},  {64, 64, 64},  {128, 128, 128}, {200, 200, 200},
+      {200, 80, 40}, {40, 120, 200},  {90, 160, 70}, {240, 200, 170}};
+  constexpr UINT kSide = 32, kBlock = 8;
+  std::vector<uint8_t> pixels(kSide * kSide * 4);
+  for (UINT y = 0; y < kSide; ++y) {
+    for (UINT x = 0; x < kSide; ++x) {
+      const uint8_t* rgb = kColors[(y / kBlock) * 4 + x / kBlock];
+      uint8_t* p = &pixels[(y * kSide + x) * 4];
+      p[0] = rgb[2], p[1] = rgb[1], p[2] = rgb[0], p[3] = 255;
+    }
+  }
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = desc.Height = kSide;
+  desc.MipLevels = desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.Usage = D3D11_USAGE_IMMUTABLE;
+  desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  const D3D11_SUBRESOURCE_DATA data{pixels.data(), kSide * 4, 0};
+  ComPtr<ID3D11Texture2D> source;
+  ComPtr<ID3D11ShaderResourceView> view;
+  if (FAILED(device_->CreateTexture2D(&desc, &data, &source)) ||
+      FAILED(device_->CreateShaderResourceView(source.Get(), nullptr, &view))) {
+    return false;
+  }
+  // 1:1 through CsDirect, then doubled through CsScale.
+  for (const UINT scale : {1u, 2u}) {
+    const UINT side = kSide * scale;
+    D3D11_TEXTURE2D_DESC out{};
+    ring_[0]->GetDesc(&out);  // Same bind flags as the real output.
+    out.Width = out.Height = side;
+    ComPtr<ID3D11Texture2D> target, staging;
+    ComPtr<ID3D11UnorderedAccessView> y_view, uv_view;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
+    uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+    uav.Format = DXGI_FORMAT_R8_UNORM;
+    if (FAILED(device_->CreateTexture2D(&out, nullptr, &target)) ||
+        FAILED(device_->CreateUnorderedAccessView(target.Get(), &uav, &y_view))) {
+      return false;
+    }
+    uav.Format = DXGI_FORMAT_R8G8_UNORM;
+    if (FAILED(device_->CreateUnorderedAccessView(target.Get(), &uav, &uv_view))) return false;
+    out.Usage = D3D11_USAGE_STAGING;
+    out.BindFlags = 0;
+    out.MiscFlags = 0;
+    out.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(device_->CreateTexture2D(&out, nullptr, &staging))) return false;
+
+    const uint32_t params[8] = {kSide, kSide, kSide, kSide, side, side, 0, 0};
+    context_->UpdateSubresource(cbuffer_.Get(), 0, nullptr, params, 0, 0);
+    ID3D11Buffer* cb = cbuffer_.Get();
+    ID3D11SamplerState* samp = sampler_.Get();
+    ID3D11ShaderResourceView* srv = view.Get();
+    ID3D11UnorderedAccessView* uavs[2] = {y_view.Get(), uv_view.Get()};
+    context_->CSSetShader(scale == 1 ? cs_direct_.Get() : cs_scale_.Get(), nullptr, 0);
+    context_->CSSetConstantBuffers(0, 1, &cb);
+    context_->CSSetSamplers(0, 1, &samp);
+    context_->CSSetShaderResources(0, 1, &srv);
+    context_->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+    context_->Dispatch((side / 2 + 15) / 16, (side / 2 + 15) / 16, 1);
+    ID3D11UnorderedAccessView* null_uavs[2] = {nullptr, nullptr};
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    context_->CSSetUnorderedAccessViews(0, 2, null_uavs, nullptr);
+    context_->CSSetShaderResources(0, 1, &null_srv);
+    context_->CopyResource(staging.Get(), target.Get());
+
+    D3D11_MAPPED_SUBRESOURCE map{};
+    if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+    const uint8_t* luma = static_cast<const uint8_t*>(map.pData);
+    const uint8_t* chroma = luma + static_cast<size_t>(map.RowPitch) * side;
+    bool accurate = true;
+    for (UINT i = 0; i < 16; ++i) {
+      const double r = kColors[i][0] / 255.0, g = kColors[i][1] / 255.0, b = kColors[i][2] / 255.0;
+      const double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const double want[3] = {16 + 219 * y, 128 + 224 * (b - y) / 1.8556, 128 + 224 * (r - y) / 1.5748};
+      const UINT cx = (i % 4 * kBlock + kBlock / 2) * scale, cy = (i / 4 * kBlock + kBlock / 2) * scale;
+      const uint8_t* uv = chroma + static_cast<size_t>(map.RowPitch) * (cy / 2) + cx / 2 * 2;
+      const uint8_t got[3] = {luma[static_cast<size_t>(map.RowPitch) * cy + cx], uv[0], uv[1]};
+      for (int k = 0; k < 3; ++k) accurate &= got[k] >= want[k] - 1.5 && got[k] <= want[k] + 1.5;
+    }
+    context_->Unmap(staging.Get(), 0);
+    if (!accurate) return false;
+  }
+  return true;
+}
+
 bool GpuNv12::Init(ID3D11Device* device, int width, int height, uint8_t color) {
+  ResetShader();
+  processor_.Reset();
+  enumerator_.Reset();
+  input_.Reset();
+  input_view_.Reset();
+  retained_.Reset();
+  retained_view_.Reset();
+  for (auto& view : output_views_) view.Reset();
+  source_ = {};
+  content_w_ = 0;
+  content_h_ = 0;
+  next_ = 0;
   device_ = device;
   color_ = color;
   width_ = width;
   height_ = height;
   device_->GetImmediateContext(&context_);
-  if (FAILED(device_.As(&video_)) || FAILED(context_.As(&video_context_))) return false;
+  const bool have_video = SUCCEEDED(device_.As(&video_)) && SUCCEEDED(context_.As(&video_context_));
+  if (color_ != 0 && !have_video) return false;
   for (auto& texture : ring_) {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = width;
@@ -110,24 +285,59 @@ bool GpuNv12::Init(ID3D11Device* device, int width, int height, uint8_t color) {
     desc.Format = color == 1 ? DXGI_FORMAT_AYUV : color == 2 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER;
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture))) {
-      desc.BindFlags = D3D11_BIND_RENDER_TARGET;
-      if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture))) return false;
+    HRESULT hr = E_FAIL;
+    if (color == 0) {
+      const UINT attempts[] = {
+          D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER,
+          D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET,
+          D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER,
+          D3D11_BIND_RENDER_TARGET,
+      };
+      for (UINT flags : attempts) {
+        desc.BindFlags = flags;
+        hr = device_->CreateTexture2D(&desc, nullptr, &texture);
+        if (SUCCEEDED(hr)) break;
+      }
+    } else {
+      desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER;
+      hr = device_->CreateTexture2D(&desc, nullptr, &texture);
+      if (FAILED(hr)) {
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        hr = device_->CreateTexture2D(&desc, nullptr, &texture);
+      }
     }
+    if (FAILED(hr)) return false;
   }
-  return true;
+  if (color_ == 0) InitShader();
+  return shader_ready_ || have_video;
 }
 
 ID3D11Texture2D* GpuNv12::Convert(ID3D11Texture2D* bgra, int width, int height, const Overlay& overlay) {
   if (!Prepare(bgra, width, height)) return nullptr;
   context_->CopySubresourceRegion(input_.Get(), 0, 0, 0, 0, bgra, 0, nullptr);
   if (overlay && !overlay(input_.Get(), context_.Get())) return nullptr;
-  return Blit(input_view_.Get());
+  return using_shader_ ? BlitShader(input_srv_.Get()) : Blit(input_view_.Get());
 }
 
 ID3D11Texture2D* GpuNv12::ConvertRetained(ID3D11Texture2D* bgra, int width, int height) {
   if (!Prepare(bgra, width, height)) return nullptr;
+  if (using_shader_) {
+    if (retained_.Get() != bgra) {
+      retained_ = bgra;
+      retained_srv_.Reset();
+      D3D11_TEXTURE2D_DESC desc{};
+      bgra->GetDesc(&desc);
+      if ((desc.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = desc.Format;
+        srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srv.Texture2D.MipLevels = 1;
+        device_->CreateShaderResourceView(bgra, &srv, &retained_srv_);
+      }
+    }
+    if (retained_srv_) return BlitShader(retained_srv_.Get());
+    return Convert(bgra, width, height);
+  }
   if (retained_.Get() != bgra) {
     retained_ = bgra;
     retained_view_.Reset();
@@ -140,6 +350,27 @@ ID3D11Texture2D* GpuNv12::ConvertRetained(ID3D11Texture2D* bgra, int width, int 
     retained_view_.Reset();
   }
   return Convert(bgra, width, height);
+}
+
+ID3D11Texture2D* GpuNv12::BlitShader(ID3D11ShaderResourceView* input) {
+  if (!input) return nullptr;
+  next_ = (next_ + 1) % kRing;
+  const bool direct = content_w_ == width_ && content_h_ == height_;
+  ID3D11Buffer* cb = cbuffer_.Get();
+  ID3D11SamplerState* samp = sampler_.Get();
+  ID3D11UnorderedAccessView* uavs[2] = {y_uavs_[next_].Get(), uv_uavs_[next_].Get()};
+  context_->CSSetShader(direct ? cs_direct_.Get() : cs_scale_.Get(), nullptr, 0);
+  context_->CSSetConstantBuffers(0, 1, &cb);
+  if (!direct) context_->CSSetSamplers(0, 1, &samp);
+  context_->CSSetShaderResources(0, 1, &input);
+  context_->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+  context_->Dispatch(static_cast<UINT>((width_ / 2 + 15) / 16), static_cast<UINT>((height_ / 2 + 15) / 16), 1);
+
+  ID3D11UnorderedAccessView* null_uavs[2] = {nullptr, nullptr};
+  ID3D11ShaderResourceView* null_srv = nullptr;
+  context_->CSSetUnorderedAccessViews(0, 2, null_uavs, nullptr);
+  context_->CSSetShaderResources(0, 1, &null_srv);
+  return ring_[next_].Get();
 }
 
 ID3D11Texture2D* GpuNv12::Blit(ID3D11VideoProcessorInputView* input) {
@@ -156,15 +387,26 @@ ID3D11Texture2D* GpuNv12::Blit(ID3D11VideoProcessorInputView* input) {
 bool GpuNv12::Prepare(ID3D11Texture2D* bgra, int width, int height) {
   D3D11_TEXTURE2D_DESC source{};
   bgra->GetDesc(&source);
-  if (processor_ && source.Width == source_.Width && source.Height == source_.Height &&
+  if (UseShaderFor(source.Format) && !shader_checked_) {
+    // Without the video processor there is nothing better to fall back to.
+    const bool accurate = ShaderAccurate();
+    shader_checked_ = true;
+    if (!accurate && video_ && video_context_) shader_ready_ = false;
+  }
+  const bool want_shader = UseShaderFor(source.Format);
+  if ((want_shader ? using_shader_ : (processor_ != nullptr && !using_shader_)) &&
+      source.Width == source_.Width && source.Height == source_.Height &&
       source.Format == source_.Format && width == content_w_ && height == content_h_) {
     return true;
   }
   processor_.Reset();
+  using_shader_ = false;
   input_.Reset();
   input_view_.Reset();
+  input_srv_.Reset();
   retained_.Reset();
   retained_view_.Reset();
+  retained_srv_.Reset();
   for (auto& view : output_views_) view.Reset();
   source_ = source;
   content_w_ = width;
@@ -177,6 +419,23 @@ bool GpuNv12::Prepare(ID3D11Texture2D* bgra, int width, int height) {
   desc.MipLevels = 1;
   desc.ArraySize = 1;
   if (FAILED(device_->CreateTexture2D(&desc, nullptr, &input_))) return false;
+  if (want_shader) {
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = desc.Format;
+    srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srv.Texture2D.MipLevels = 1;
+    if (SUCCEEDED(device_->CreateShaderResourceView(input_.Get(), &srv, &input_srv_))) {
+      const uint32_t sw = (std::max)(source.Width, 1u);
+      const uint32_t sh = (std::max)(source.Height, 1u);
+      const uint32_t cw = static_cast<uint32_t>(std::clamp(width, 1, static_cast<int>(sw)));
+      const uint32_t ch = static_cast<uint32_t>(std::clamp(height, 1, static_cast<int>(sh)));
+      const uint32_t params[8] = {sw, sh, cw, ch, static_cast<uint32_t>(width_), static_cast<uint32_t>(height_), 0, 0};
+      context_->UpdateSubresource(cbuffer_.Get(), 0, nullptr, params, 0, 0);
+      using_shader_ = true;
+      return true;
+    }
+  }
+  if (!video_ || !video_context_) return false;
   D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
   content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
   content.InputWidth = source.Width;
@@ -283,7 +542,9 @@ void VideoEncoder::CloseDirect() {
 
 bool VideoEncoder::OpenFromChain(size_t start_index, int bitrate, ID3D11Device* device) {
   for (size_t i = start_index; i < backend_chain_.size(); ++i) {
+    // strategy: W4
     const EncoderBackend candidate = backend_chain_[i];
+    // strategy: W5
     std::string fail_reason;
     if (OpenBackend(candidate, bitrate, device, &fail_reason)) {
       chain_index_ = i;
@@ -467,6 +728,7 @@ void VideoEncoder::WaitForGpuInput(std::chrono::microseconds timeout) {
 // AcquireNextFrame(wait_ms) on the shared D3D11 device (which can hold the
 // D3D11 multithread lock for the whole timeout and stall MFT output by 10-40 ms).
 void VideoEncoder::WaitForAsyncOutput(std::chrono::microseconds timeout) {
+  // strategy: W8
   if (direct_ || !async_ || timeout <= std::chrono::microseconds::zero()) return;
   std::unique_lock<std::mutex> lock(mutex_);
   if (failed_ || in_flight_ <= 0 || !async_wait_guard_.ShouldWait()) return;

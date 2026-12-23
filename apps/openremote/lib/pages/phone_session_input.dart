@@ -261,7 +261,7 @@ extension _SessionInput on _PhoneSessionPageState {
   Rect _baseScreenRect(Rect viewport, double coveredHeight) {
     final mobileWin = _remoteWindows.activeMobileStream;
     final video = mobileWin?.effectiveCanvasSize ??
-        _held?.size ??
+        _held?.pictureSize ??
         _retainedSize ??
         _multiScreen.merged?.bounds.size ??
         _videoSize;
@@ -405,7 +405,7 @@ extension _SessionInput on _PhoneSessionPageState {
         final active = _immersiveMouse.toggleByShortcut();
         if (active != null && mounted) {
           final s = S.of(context);
-          _showToast(
+          _showHint(
             active ? s.immersiveMouseOnToast : s.immersiveMouseOffToast,
           );
         }

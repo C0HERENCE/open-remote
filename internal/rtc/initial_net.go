@@ -93,6 +93,7 @@ func sizeICEUDPConn(c interface {
 	if runtime.GOOS == "android" {
 		return
 	}
+	// strategy: S2
 	for _, size := range iceUDPBufferSizes {
 		if c.SetReadBuffer(size) == nil {
 			break

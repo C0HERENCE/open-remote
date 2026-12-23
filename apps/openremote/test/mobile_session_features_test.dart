@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_app/pages/phone_session.dart';
 import 'package:openremote_app/pages/session/remote_models.dart';
+import 'package:openremote_app/pages/session/session_hint.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -226,7 +227,7 @@ void main() {
       final colorRow = find.byKey(const ValueKey('phone-true-color-row'));
       Finder inColorRow(String message) =>
           find.descendant(of: colorRow, matching: find.text(message));
-      final toast = find.byKey(const ValueKey('phone-session-toast'));
+      final toast = find.byKey(sessionHintKey);
       void expectTopToast(String message) {
         expect(find.descendant(of: toast, matching: find.text(message)), findsOneWidget);
         expect(find.descendant(of: find.byType(PhoneSessionPage), matching: toast), findsNothing);
@@ -263,7 +264,10 @@ void main() {
         await tester.pump();
         expect(codecCommands, isEmpty);
         expectTopToast(macReason);
-        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
 
         options.add({'codec': 'h265-444', 'hardware': true});
         await event({'kind': 'codec-options', 'codec': 'h265', 'codecs': options});
@@ -297,7 +301,10 @@ void main() {
       const timeout = 'Timed out waiting for video in the selected colour mode';
       expect(inColorRow(timeout), findsOneWidget);
       expectTopToast(timeout);
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
       expect(toast, findsNothing);
       expect(inColorRow(timeout), findsOneWidget);
 
@@ -728,10 +735,13 @@ void main() {
       'error': displayError,
     });
     await tester.pump();
-    final toast = find.byKey(const ValueKey('phone-session-toast'));
+    final toast = find.byKey(sessionHintKey);
     expect(find.descendant(of: toast, matching: find.text(displayError)), findsOneWidget);
     expect(find.descendant(of: display, matching: find.text(displayError)), findsNothing);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
     expect(find.text(displayError), findsNothing);
     await createDisplay();
     final add = commands.last;

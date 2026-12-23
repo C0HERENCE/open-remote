@@ -6,6 +6,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 
+import 'session_hint.dart';
+
 /// The compatibility check can delay the viewer while the session UI is open.
 class SessionConnection {
   const SessionConnection({
@@ -24,6 +26,7 @@ class SessionNotice {
     this.label, {
     required this.coversPicture,
     required this.busy,
+    this.opening = false,
     this.progress,
     this.actionLabel,
     this.onAction,
@@ -33,6 +36,10 @@ class SessionNotice {
   final String label;
   final bool coversPicture;
   final bool busy;
+
+  /// Only the compatibility check before the viewer starts. Shown as part of
+  /// connecting, never as a message of its own.
+  final bool opening;
   final int? progress;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -74,12 +81,26 @@ class SessionNoticeActions extends StatelessWidget {
 }
 
 class SessionNoticeBanner extends StatelessWidget {
-  const SessionNoticeBanner({super.key, required this.notice});
+  const SessionNoticeBanner({super.key, required this.notice, this.overPicture = false});
 
   final SessionNotice notice;
 
+  /// Over the remote picture. The main window keeps its own surface.
+  final bool overPicture;
+
   @override
-  Widget build(BuildContext context) => ORGlass.popover(
+  Widget build(BuildContext context) => overPicture
+      ? SessionHintCard(
+          leading: Icon(
+            SessionHintKind.info.icon,
+            size: 16,
+            color: SessionHintKind.info.color,
+          ),
+          text: notice.label,
+          actionLabel: notice.actionLabel,
+          onAction: notice.onAction,
+        )
+      : ORGlass.popover(
     padding: const EdgeInsets.symmetric(
       horizontal: ORSpace.md,
       vertical: ORSpace.sm,

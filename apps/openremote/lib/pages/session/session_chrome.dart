@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 
+import 'session_hint.dart';
+
 /// Custom macOS traffic-light controls for borderless slim independent windows:
 /// red stops streaming the slot only, yellow minimizes locally, green toggles
 /// native fullscreen (Option+click zooms locally).
@@ -225,6 +227,28 @@ class SessionTab extends StatelessWidget {
 
 /// "初始化连接": the remote wallpaper, heavily blurred under a light veil,
 /// with a small card in the middle. The window can still be dragged.
+/// The card shown while a session connects. It waits a moment, so a fast
+/// connection goes straight to the picture.
+class SessionConnectingCard extends StatelessWidget {
+  const SessionConnectingCard({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 500),
+    curve: const Interval(0.6, 1, curve: Curves.easeOut),
+    builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
+    child: Center(
+      child: SessionHintCard(
+        leading: const ORLoading(size: 14, strokeWidth: 2, color: Colors.white),
+        text: label,
+      ),
+    ),
+  );
+}
+
 class SessionConnectingCover extends StatelessWidget {
   const SessionConnectingCover({
     super.key,
@@ -271,51 +295,54 @@ class SessionConnectingCover extends StatelessWidget {
         ColoredBox(
           color: Colors.white.withValues(alpha: c.isDark ? 0.12 : 0.55),
         ),
-        Center(
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 112, maxWidth: 320),
-            padding: const EdgeInsets.all(ORSpace.lg),
-            decoration: BoxDecoration(
-              color: c.surface,
-              borderRadius: BorderRadius.circular(ORRadius.md),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1F000000),
-                  blurRadius: 24,
-                  offset: Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (busy && progress == null)
-                  ORLoadingState(
-                    padding: EdgeInsets.zero,
-                    size: 22,
-                    strokeWidth: 2,
-                    color: c.textSecondary,
-                    textColor: c.textPrimary,
-                    message: label,
-                  )
-                else
-                  Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: context.or.text.label.copyWith(color: c.textPrimary),
+        if (busy && progress == null && action == null)
+          SessionConnectingCard(label: label)
+        else
+          Center(
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 112, maxWidth: 320),
+              padding: const EdgeInsets.all(ORSpace.lg),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(ORRadius.md),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x1F000000),
+                    blurRadius: 24,
+                    offset: Offset(0, 8),
                   ),
-                if (progress case final percent?) ...[
-                  const SizedBox(height: ORSpace.md),
-                  LinearProgressIndicator(value: percent.clamp(0, 100) / 100),
                 ],
-                if (action != null) ...[
-                  const SizedBox(height: ORSpace.md),
-                  action!,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (busy && progress == null)
+                    ORLoadingState(
+                      padding: EdgeInsets.zero,
+                      size: 22,
+                      strokeWidth: 2,
+                      color: c.textSecondary,
+                      textColor: c.textPrimary,
+                      message: label,
+                    )
+                  else
+                    Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: context.or.text.label.copyWith(color: c.textPrimary),
+                    ),
+                  if (progress case final percent?) ...[
+                    const SizedBox(height: ORSpace.md),
+                    LinearProgressIndicator(value: percent.clamp(0, 100) / 100),
+                  ],
+                  if (action != null) ...[
+                    const SizedBox(height: ORSpace.md),
+                    action!,
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }

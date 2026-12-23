@@ -159,6 +159,7 @@ class OpenRemoteNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, A
      * window itself asks for a mode (docs: coloros-60hz research).
      */
     private fun applyRefreshRate(): Float {
+        // strategy: S8
         val hz = requestedHz
         val window = activity?.window
         val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity?.display else null

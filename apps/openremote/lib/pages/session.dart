@@ -22,6 +22,7 @@ import 'session/reconnect.dart';
 import 'session/session_chrome.dart';
 import 'session/session_connection.dart';
 import 'session/session_coordinator.dart';
+import 'session/session_hint.dart';
 import 'session/session_ipc_protocol.dart';
 import 'session/session_multiscreen.dart';
 import 'session/session_preferences.dart';
@@ -105,8 +106,7 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
   final _hdrFloatingBall = GlobalKey();
   final _hdrMicrophoneButton = GlobalKey();
   final _hdrNetworkOverlay = GlobalKey();
-  final _hdrDisplayNotice = GlobalKey();
-  VoidCallback? _dismissDisplayToast;
+  VoidCallback? _dismissDisplayHint;
   final _hdrLaunchNotice = GlobalKey();
   final _hdrReconnect = GlobalKey();
   final _hdrStallNotice = GlobalKey();
@@ -387,10 +387,10 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
               AppLifecycleState.resumed,
       onDisplayNotice: (message, retry) {
         if (!mounted) return null;
-        return _dismissDisplayToast = showOUToast(
+        return _dismissDisplayHint = showSessionHint(
           context,
           message,
-          surfaceKey: _hdrDisplayNotice,
+          kind: SessionHintKind.error,
           actionLabel: retry == null ? null : S.of(context).retry,
           onAction: retry == null
               ? null
@@ -461,12 +461,13 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
     _coordinator.onMenuCloseRequested = () {
       if (mounted) _menuCloseSignal.value++;
     };
-    _coordinator.onToast = (message, {actionLabel, onAction}) {
+    _coordinator.onToast = (message, {error = false, actionLabel, onAction}) {
       if (!mounted) return;
       final screen = _remoteKey.currentState;
-      showOUToast(
+      showSessionHint(
         context,
         message,
+        kind: error ? SessionHintKind.error : SessionHintKind.info,
         actionLabel: actionLabel,
         onAction: onAction == null
             ? null
@@ -536,7 +537,7 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
     widget.bindIpcHandler?.call(null);
     WidgetsBinding.instance.removeObserver(this);
     _connectTimer?.cancel();
-    _dismissDisplayToast?.call();
+    _dismissDisplayHint?.call();
     _coordinator.multiScreen.removeListener(_arrangeMain);
     _viewportManager.dispose();
     _toolbarHost?.dispose();
@@ -560,7 +561,8 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
 
   Widget? _connectionCover(BuildContext context) {
     final notice = widget.connection.notice;
-    if (notice?.coversPicture == true) {
+    final opening = notice?.opening == true;
+    if (notice?.coversPicture == true && !opening) {
       return SessionConnectingCover(
         key: const ValueKey('session-update-cover'),
         wallpaper: widget.wallpaper,
@@ -576,7 +578,7 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
               ),
       );
     }
-    if (!_coordinator.connecting) return null;
+    if (!_coordinator.connecting && !opening) return null;
     if (_coordinator.phase == RemotePhase.switching) {
       return ReconnectOverlay(badgeKey: _hdrReconnect);
     }
@@ -585,21 +587,22 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
         _coordinator.phase == RemotePhase.failed ||
         _coordinator.phase == RemotePhase.ended;
     return SessionConnectingCover(
-      key: ValueKey(_coordinator.phase),
+      // One card from the first check to the first picture. A new key for every
+      // step made it flash.
+      key: ValueKey(ended ? _coordinator.phase : 'session-connecting'),
       wallpaper: widget.wallpaper,
       seed: widget.seed,
       label: switch (_coordinator.phase) {
-        RemotePhase.switching => reconnectLabel,
-        RemotePhase.waiting => _coordinator.remote?.isAssist == true
-            ? s.waitingApproval
-            : s.connectingStatus,
+        RemotePhase.switching => s.reconnectingSession,
+        RemotePhase.waiting when _coordinator.remote?.isAssist == true =>
+          s.waitingApproval,
         RemotePhase.failed =>
           connectionMessage(_coordinator.problem ?? s.remoteFailed),
         RemotePhase.ended => _coordinator.problem ?? s.remoteEnded,
         _ =>
           widget.connection.generation > 0
               ? s.reconnectingSession
-              : s.initConnecting,
+              : s.connectingTo(widget.deviceName),
       },
       busy: !ended,
       action: ended ? _failureActions(context) : null,
@@ -788,7 +791,7 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
               _hdrFloatingBall,
               _hdrMicrophoneButton,
               _hdrNetworkOverlay,
-              _hdrDisplayNotice,
+              sessionHintKey,
               _hdrLaunchNotice,
               _hdrStallNotice,
               _hdrReconnect,
@@ -804,7 +807,7 @@ class _SessionPreviewPageState extends State<SessionPreviewPage>
             left: ORSpace.md,
             right: ORSpace.md,
             child: Center(
-              child: SessionNoticeBanner(key: _hdrSessionNotice, notice: notice),
+              child: SessionNoticeBanner(key: _hdrSessionNotice, notice: notice, overPicture: true),
             ),
           ),
         Positioned.fill(

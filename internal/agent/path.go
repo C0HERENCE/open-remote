@@ -41,6 +41,7 @@ func (s *hostSession) updatePath() {
 		p.setCeiling(ceiling, selected == "direct")
 		p.setRelayBudget(s.relayBudgetForRoute(selected))
 		now := time.Now()
+		// strategy: T2
 		if checkNIC {
 			_, kind := selectedLocalNic(pc)
 			p.bounded.wifi.Store(selected == "direct" && kind == "wifi")

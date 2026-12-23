@@ -146,7 +146,13 @@ extension _SessionViewer on _PhoneSessionPageState {
     final old = _viewer;
     final switching = _recovery.active || _switchingToControl || keepSwitching;
     if (_recovery.active && old != null && _videoSize != null) {
-      _held = RetainedPicture(old, _videoSize!, _showHDR, colorTexture: _colorTextureId);
+      _held = RetainedPicture(
+        old,
+        _videoSize!,
+        _showHDR,
+        colorTexture: _colorTextureId,
+        multiScreen: _multiScreen,
+      );
     }
     _viewer = null;
     _unlock.bind(null);
@@ -264,7 +270,7 @@ extension _SessionViewer on _PhoneSessionPageState {
   void _onViewerEvent(Map<String, Object?> e) {
     if (!mounted || _hostReconnectTimer != null || _resumeRejoin) return;
     if (_awdlNotice.receive(e)) {
-      _awdlNotice.show(context);
+      _awdlNotice.show(context, overPicture: true);
       return;
     }
     _streamStalls.event(
@@ -304,7 +310,7 @@ extension _SessionViewer on _PhoneSessionPageState {
       }
       final state = e['multiscreen'];
       if (e['error'] is String || state is Map && state['error'] is String) {
-        _showToast(S.of(context).multiScreenUnavailable);
+        _showError(S.of(context).multiScreenUnavailable);
       }
       _setState(() {});
       return;
@@ -320,13 +326,13 @@ extension _SessionViewer on _PhoneSessionPageState {
         _pan = Offset.zero;
       }
       if (e['kind'] == 'window-error' && e['error'] is String) {
-        _showToast(e['error'] as String);
+        _showError(e['error'] as String);
       } else if (e['kind'] == 'window-closed') {
         final name = (e['appName'] as String?)?.isNotEmpty == true
             ? e['appName'] as String
             : ((e['title'] as String?) ?? '');
         if (name.isNotEmpty) {
-          _showToast(S.of(context).windowClosedNotice(name));
+          _showHint(S.of(context).windowClosedNotice(name));
         }
       }
       _setState(() {});
@@ -382,7 +388,7 @@ extension _SessionViewer on _PhoneSessionPageState {
           }
         });
         if (wasSwitching && !grantedControl) {
-          _showToast(S.of(context).switchToControlViewOnly);
+          _showHint(S.of(context).switchToControlViewOnly);
         }
         _syncCursorVisibility();
         _restoreSecurityPreferences();
@@ -412,7 +418,7 @@ extension _SessionViewer on _PhoneSessionPageState {
       case 'route':
         _statsTracker.applyRoute(e);
       case 'video-adapted':
-        showAdaptationNotice(context, e);
+        showAdaptationNotice(context, e, fixedSize: _requestedStreamFormat?.fixedSize ?? false);
         _setState(() => _stats = applyQualityOrVideoEvent(_stats, e));
         _syncRefreshRate();
       case 'quality-ready':
@@ -438,16 +444,16 @@ extension _SessionViewer on _PhoneSessionPageState {
       case 'mode-error':
         _setState(() => _stats = _stats.copyWith(pending: false));
         _applyVideoQuality();
-        _showToast(e['error'] as String? ?? S.of(context).remoteFailed);
+        _showError(e['error'] as String? ?? S.of(context).remoteFailed);
       case 'session-error':
-        _showToast(e['error'] as String? ?? S.of(context).remoteFailed);
+        _showError(e['error'] as String? ?? S.of(context).remoteFailed);
       case 'video-error':
       case 'quality-error':
         if (e['kind'] == 'video-error') {
           _setState(() => _stats = _stats.copyWith(pending: false));
         }
         if (!_finishVideoQuality(e)) {
-          _showToast(e['error'] as String? ?? S.of(context).remoteFailed);
+          _showError(e['error'] as String? ?? S.of(context).remoteFailed);
         }
       case 'microphone-unavailable':
         _m.update(_clearMicrophone);
@@ -466,7 +472,7 @@ extension _SessionViewer on _PhoneSessionPageState {
         });
         _m.update(() {});
         if (e['error'] case final String error) {
-          _showToast(S.of(context).microphoneError(error));
+          _showError(S.of(context).microphoneError(error));
         }
       case 'quality-applied':
         final bitrate = (e['bitrate'] as num?)?.toInt();
@@ -502,9 +508,9 @@ extension _SessionViewer on _PhoneSessionPageState {
           if (color != null) {
             final message = _colorSwitchError(s, color, e['error']);
             _colorFeedback.value = (color: color, message: message);
-            _showToast(message);
+            _showError(message);
           } else {
-            _showToast(s.videoCodecError);
+            _showError(s.videoCodecError);
           }
         }
         _applyVideoQuality();
@@ -680,7 +686,7 @@ extension _SessionViewer on _PhoneSessionPageState {
         };
     if (preference == 'h265-444' &&
         !_stats.codecOptions.containsKey(preference)) {
-      _showToast(_trueColorUnavailable(S.of(context)));
+      _showError(_trueColorUnavailable(S.of(context)));
       return;
     }
     if (!_stats.canSelectCodec(preference) ||
@@ -689,7 +695,7 @@ extension _SessionViewer on _PhoneSessionPageState {
       if (color != null) {
         final message = S.of(context).videoColorBusy;
         _colorFeedback.value = (color: color, message: message);
-        _showToast(message);
+        _showHint(message);
       }
       return;
     }
@@ -748,7 +754,7 @@ extension _SessionViewer on _PhoneSessionPageState {
       () {
         if (!mounted || _qualityChange?.id != id) return;
         _qualityChange = null;
-        _showToast(S.of(context).videoQualityTimeout);
+        _showError(S.of(context).videoQualityTimeout);
       },
     );
     // The host applies only one encoder change at a time. Read the latest
@@ -801,7 +807,7 @@ extension _SessionViewer on _PhoneSessionPageState {
     _qualityRetries = 0;
     if (failed &&
         (change.revision == _qualityRevision || event['fatal'] == true)) {
-      _showToast(error ?? S.of(context).remoteFailed);
+      _showError(error ?? S.of(context).remoteFailed);
       return true;
     }
     if (!failed) {

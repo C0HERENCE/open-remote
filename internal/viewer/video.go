@@ -292,6 +292,7 @@ func (a *videoAssembler) reorderWindow() int {
 }
 
 func (a *videoAssembler) gapWait() time.Duration {
+	// strategy: V2
 	wait := a.wait
 	if wait == 0 {
 		wait = videoReorderWait
@@ -353,6 +354,7 @@ func (a *videoAssembler) push(packet *rtp.Packet, now time.Time, emit func([]byt
 // The older pictures cannot be shown without a reference, yet each of their
 // gaps would hold the keyframe back for another reorder wait.
 func (a *videoAssembler) skipToKeyframe(packet *rtp.Packet) {
+	// strategy: V3
 	same := func(seq uint16) bool {
 		p := a.pending[seq]
 		return p != nil && p.Timestamp == packet.Timestamp

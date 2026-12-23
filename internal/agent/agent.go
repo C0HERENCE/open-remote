@@ -663,6 +663,7 @@ func (w *hostWorker) runRequest(parent context.Context, request sigproto.Message
 		displayWait = 12 * time.Second
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	// strategy: T6
 	s := &hostSession{
 		heartbeat:      w.heartbeat,
 		ctx:            ctx,

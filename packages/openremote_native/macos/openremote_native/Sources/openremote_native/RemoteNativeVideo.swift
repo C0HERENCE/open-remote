@@ -150,12 +150,48 @@ final class RemoteNativeVideo {
     }
   }
 
+  private struct YuvParams {
+    var range: SIMD4<Float>
+    var coeff: SIMD4<Float>
+    var chromaShift: SIMD2<Float>
+    var pad: SIMD2<Float> = .zero
+  }
+
+  private static func yuvParams(for image: CVPixelBuffer, width: Int, height: Int) -> YuvParams {
+    let fullRange = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    let range: SIMD4<Float> = fullRange
+      ? SIMD4(0, 1.0 / 255.0, 128, 1.0 / 255.0)
+      : SIMD4(16, 1.0 / 219.0, 128, 1.0 / 224.0)
+    let matrix = CVBufferCopyAttachment(image, kCVImageBufferYCbCrMatrixKey, nil) as? String
+    let is601 = matrix == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String)
+    let coeff: SIMD4<Float> = is601
+      ? SIMD4(1.402, -0.34413629, -0.71413629, 1.772)
+      : SIMD4(1.5748, -0.18732427, -0.46812427, 1.8556)
+    let chromaLoc = CVBufferCopyAttachment(image, kCVImageBufferChromaLocationTopFieldKey, nil) as? String
+    let shift: SIMD2<Float>
+    if chromaLoc == (kCVImageBufferChromaLocation_Center as String) {
+      shift = .zero
+    } else if chromaLoc == (kCVImageBufferChromaLocation_TopLeft as String) {
+      shift = SIMD2(0.5 / Float(max(width, 1)), 0.5 / Float(max(height, 1)))
+    } else {
+      // MPEG-2 / H.265 / H.264 default: chroma_location=left.
+      shift = SIMD2(0.5 / Float(max(width, 1)), 0)
+    }
+    return YuvParams(range: range, coeff: coeff, chromaShift: shift)
+  }
+
   private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
     struct Vertex {
       float4 position [[position]];
       float2 uv;
+    };
+    struct YuvParams {
+      float4 range;
+      float4 coeff;
+      float2 chromaShift;
+      float2 pad;
     };
     vertex Vertex videoVertex(uint id [[vertex_id]], constant float2 &scale [[buffer(0)]]) {
       float2 uv = float2((id << 1) & 2, id & 2);
@@ -166,11 +202,29 @@ final class RemoteNativeVideo {
       constexpr sampler linear(filter::linear, address::clamp_to_edge);
       return half4(image.sample(linear, in.uv).rgb, 1);
     }
+    fragment float4 videoFragmentNV12(
+      Vertex in [[stage_in]],
+      texture2d<float> luma [[texture(0)]],
+      texture2d<float> chroma [[texture(1)]],
+      constant YuvParams &yuv [[buffer(0)]]
+    ) {
+      if (any(in.uv < 0.0) || any(in.uv > 1.0)) return float4(0, 0, 0, 1);
+      constexpr sampler linear(filter::linear, address::clamp_to_edge);
+      float y = (luma.sample(linear, in.uv).r * 255.0 - yuv.range.x) * yuv.range.y;
+      float2 uv = (chroma.sample(linear, in.uv + yuv.chromaShift).rg * 255.0 - yuv.range.z) * yuv.range.w;
+      float3 rgb = float3(
+        y + yuv.coeff.x * uv.y,
+        y + yuv.coeff.y * uv.x + yuv.coeff.z * uv.y,
+        y + yuv.coeff.w * uv.x
+      );
+      return float4(saturate(rgb), 1.0);
+    }
     """
 
   private let device: MTLDevice
   private let commands: MTLCommandQueue
   private let pipeline: MTLRenderPipelineState
+  private let nv12Pipeline: MTLRenderPipelineState
   private let cache: CVMetalTextureCache
   private let worker = DispatchQueue(
     label: "org.openremote.app.viewer.metal", qos: .userInteractive, autoreleaseFrequency: .workItem)
@@ -219,7 +273,7 @@ final class RemoteNativeVideo {
   }
 
   // Compiled once: a split session opens several.
-  private static let graphics: (device: MTLDevice, pipeline: MTLRenderPipelineState)? = {
+  private static let graphics: (device: MTLDevice, pipeline: MTLRenderPipelineState, nv12Pipeline: MTLRenderPipelineState)? = {
     guard let device = MTLCreateSystemDefaultDevice(),
       let library = try? device.makeLibrary(source: shader, options: nil)
     else { return nil }
@@ -228,16 +282,83 @@ final class RemoteNativeVideo {
     descriptor.vertexFunction = library.makeFunction(name: "videoVertex")
     descriptor.fragmentFunction = library.makeFunction(name: "videoFragment")
     guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
-    return (device, pipeline)
+    descriptor.fragmentFunction = library.makeFunction(name: "videoFragmentNV12")
+    guard let nv12Pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+    return (device, pipeline, nv12Pipeline)
   }()
 
+  private static let conversionLock = NSLock()
+  private static let conversionResources: (queue: MTLCommandQueue, cache: CVMetalTextureCache)? = {
+    guard let (device, _, _) = graphics, let queue = device.makeCommandQueue() else { return nil }
+    var cache: CVMetalTextureCache?
+    guard CVMetalTextureCacheCreate(nil, nil, device, nil, &cache) == kCVReturnSuccess, let cache else { return nil }
+    return (queue, cache)
+  }()
+
+  /// Exact float32 BT.709/BT.601 NV12->32BGRA conversion via Metal for
+  /// Flutter texture fallback and screenshots (avoids VideoToolbox bias and
+  /// CoreImage's BT.709 1.96->2.2 transfer curve shift).
+  static func convertNV12ToBGRA(_ image: CVPixelBuffer) -> CVPixelBuffer? {
+    let format = CVPixelBufferGetPixelFormatType(image)
+    guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+      || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+      let (_, _, nv12Pipeline) = graphics,
+      let (queue, cache) = conversionResources
+    else { return nil }
+    let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+    let chromaW = CVPixelBufferGetWidthOfPlane(image, 1), chromaH = CVPixelBufferGetHeightOfPlane(image, 1)
+    guard width > 0, height > 0, chromaW > 0, chromaH > 0 else { return nil }
+    let attrs: [String: Any] = [
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
+      kCVPixelBufferMetalCompatibilityKey as String: true,
+    ]
+    var outBuffer: CVPixelBuffer?
+    guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &outBuffer) == kCVReturnSuccess,
+      let outBuffer
+    else { return nil }
+    conversionLock.lock()
+    defer {
+      CVMetalTextureCacheFlush(cache, 0)
+      conversionLock.unlock()
+    }
+    var yMapped: CVMetalTexture?, uvMapped: CVMetalTexture?, dstMapped: CVMetalTexture?
+    guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, image, nil, .r8Unorm, width, height, 0, &yMapped) == kCVReturnSuccess,
+      CVMetalTextureCacheCreateTextureFromImage(nil, cache, image, nil, .rg8Unorm, chromaW, chromaH, 1, &uvMapped) == kCVReturnSuccess,
+      CVMetalTextureCacheCreateTextureFromImage(nil, cache, outBuffer, nil, .bgra8Unorm, width, height, 0, &dstMapped) == kCVReturnSuccess,
+      let yMapped, let uvMapped, let dstMapped,
+      let yTex = CVMetalTextureGetTexture(yMapped),
+      let uvTex = CVMetalTextureGetTexture(uvMapped),
+      let dstTex = CVMetalTextureGetTexture(dstMapped),
+      let command = queue.makeCommandBuffer()
+    else { return nil }
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = dstTex
+    pass.colorAttachments[0].loadAction = .dontCare
+    pass.colorAttachments[0].storeAction = .store
+    guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+    var scale = SIMD2<Float>(repeating: 1)
+    var params = yuvParams(for: image, width: width, height: height)
+    encoder.setRenderPipelineState(nv12Pipeline)
+    encoder.setVertexBytes(&scale, length: MemoryLayout.size(ofValue: scale), index: 0)
+    encoder.setFragmentTexture(yTex, index: 0)
+    encoder.setFragmentTexture(uvTex, index: 1)
+    encoder.setFragmentBytes(&params, length: MemoryLayout.size(ofValue: params), index: 0)
+    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    guard command.status == .completed else { return nil }
+    return outBuffer
+  }
+
   init?() {
-    guard let (device, pipeline) = Self.graphics, let commands = device.makeCommandQueue() else { return nil }
+    guard let (device, pipeline, nv12Pipeline) = Self.graphics, let commands = device.makeCommandQueue() else { return nil }
     var cache: CVMetalTextureCache?
     guard CVMetalTextureCacheCreate(nil, nil, device, nil, &cache) == kCVReturnSuccess, let cache else { return nil }
     self.device = device
     self.commands = commands
     self.pipeline = pipeline
+    self.nv12Pipeline = nv12Pipeline
     self.cache = cache
   }
 
@@ -392,8 +513,11 @@ final class RemoteNativeVideo {
       }
       return
     }
+    // strategy: M2
+    // strategy: M1
     if delay == 0, takesOnArrival {
       let now = CACurrentMediaTime()
+      // strategy: M6
       if let deadline = presentation.busyUntil(now: now, period: refresh.period) {
         // Only arm recovery when a frame is waiting. Normally the presentation
         // callback releases this slot well before the timeout.
@@ -412,6 +536,7 @@ final class RemoteNativeVideo {
     }
     presentationRetry = nil
     running = true
+    // strategy: M4
     if delay == 0, let take = nextTakeLocked() {
       let target = usedTarget
       let timer = DispatchSource.makeTimerSource(flags: .strict, queue: worker)
@@ -568,6 +693,7 @@ final class RemoteNativeVideo {
     var frame = current && latest?.hdr == layerHDR ? latest : nil
     let isNew = waiting, frameGeneration = generation
     if frame != nil {
+      // strategy: M3
       if let older = preceding, visible, target != nil, CACurrentMediaTime() <= older.expires {
         frame = older.frame
       } else {
@@ -635,8 +761,39 @@ final class RemoteNativeVideo {
 
   private func drawSDR(_ image: CVPixelBuffer, to target: MTLTexture, _ command: MTLCommandBuffer) -> AnyObject? {
     let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+    let format = CVPixelBufferGetPixelFormatType(image)
+    if format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+      || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    {
+      let chromaW = CVPixelBufferGetWidthOfPlane(image, 1), chromaH = CVPixelBufferGetHeightOfPlane(image, 1)
+      var yMapped: CVMetalTexture?, uvMapped: CVMetalTexture?
+      guard chromaW > 0, chromaH > 0,
+        CVMetalTextureCacheCreateTextureFromImage(nil, cache, image, nil, .r8Unorm, width, height, 0, &yMapped)
+          == kCVReturnSuccess,
+        CVMetalTextureCacheCreateTextureFromImage(nil, cache, image, nil, .rg8Unorm, chromaW, chromaH, 1, &uvMapped)
+          == kCVReturnSuccess,
+        let yMapped, let uvMapped,
+        let ySource = CVMetalTextureGetTexture(yMapped),
+        let uvSource = CVMetalTextureGetTexture(uvMapped)
+      else { return nil }
+      let pass = MTLRenderPassDescriptor()
+      pass.colorAttachments[0].texture = target
+      pass.colorAttachments[0].loadAction = .dontCare
+      pass.colorAttachments[0].storeAction = .store
+      guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+      var scale = Self.pictureScale(width: width, height: height, target: CGSize(width: target.width, height: target.height))
+      var params = Self.yuvParams(for: image, width: width, height: height)
+      encoder.setRenderPipelineState(nv12Pipeline)
+      encoder.setVertexBytes(&scale, length: MemoryLayout.size(ofValue: scale), index: 0)
+      encoder.setFragmentTexture(ySource, index: 0)
+      encoder.setFragmentTexture(uvSource, index: 1)
+      encoder.setFragmentBytes(&params, length: MemoryLayout.size(ofValue: params), index: 0)
+      encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+      encoder.endEncoding()
+      return [yMapped, uvMapped] as NSArray
+    }
     var mapped: CVMetalTexture?
-    guard CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
+    guard format == kCVPixelFormatType_32BGRA,
       CVMetalTextureCacheCreateTextureFromImage(nil, cache, image, nil, .bgra8Unorm, width, height, 0, &mapped)
         == kCVReturnSuccess,
       let mapped, let source = CVMetalTextureGetTexture(mapped)
@@ -778,6 +935,7 @@ final class NativeVideoSurface: NSView {
       let display = window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
       let hz = display.flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate } ?? 0
       let sync = !visible || hdr || hz < 84 || (RemoteNativeVideo.sparseSyncEnabled && video.syncingMotion)
+      // strategy: M5
       if drawable.displaySyncEnabled != sync {
         drawable.displaySyncEnabled = sync
       }

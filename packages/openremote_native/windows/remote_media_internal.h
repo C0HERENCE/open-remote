@@ -89,11 +89,14 @@ void ParallelRows(int rows, Fn fn) {
   }
 }
 
-// BGRA screen texture -> NV12 at the encode size, on the GPU (D3D11 video
-// processor), into a small ring of textures the encoder reads from.
+// BGRA screen texture -> NV12 at the encode size, on the GPU, into a small ring
+// of textures the encoder reads from. 8-bit SDR uses a single-pass BT.709
+// compute shader for exact rounding and MPEG-2 left chroma siting, falling back
+// to the D3D11 video processor on creation failure or for HDR / 4:4:4.
 class GpuNv12 {
  public:
   bool Init(ID3D11Device* device, int width, int height, uint8_t color = 0);
+  bool uses_shader() const { return using_shader_; }
   // Converts [width]x[height] of [bgra]; null on failure.
   using Overlay = std::function<bool(ID3D11Texture2D*, ID3D11DeviceContext*)>;
   // Stable private DXGI input can bind directly when the cursor needs no drawing.
@@ -103,11 +106,19 @@ class GpuNv12 {
  private:
   static constexpr int kRing = 4;
 
-  // (Re)builds the processor for a source of this size.
+  bool InitShader();
+  void ResetShader();
+  bool UseShaderFor(DXGI_FORMAT format) const;
+  // Converts known colors and reads them back: a driver can accept the shader
+  // and still write wrong values. Runs once per converter, on its own thread.
+  bool ShaderAccurate();
+  // (Re)builds the converter for a source of this size.
   bool Prepare(ID3D11Texture2D* bgra, int width, int height);
   ID3D11Texture2D* Blit(ID3D11VideoProcessorInputView* input);
+  ID3D11Texture2D* BlitShader(ID3D11ShaderResourceView* input);
   Microsoft::WRL::ComPtr<ID3D11Texture2D> retained_;
   Microsoft::WRL::ComPtr<ID3D11VideoProcessorInputView> retained_view_;
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> retained_srv_;
 
   Microsoft::WRL::ComPtr<ID3D11Device> device_;
   Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -117,9 +128,19 @@ class GpuNv12 {
   Microsoft::WRL::ComPtr<ID3D11VideoProcessor> processor_;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> input_;
   Microsoft::WRL::ComPtr<ID3D11VideoProcessorInputView> input_view_;
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> input_srv_;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> ring_[kRing];
   Microsoft::WRL::ComPtr<ID3D11VideoProcessorOutputView> output_views_[kRing];
+  Microsoft::WRL::ComPtr<ID3D11ComputeShader> cs_direct_;
+  Microsoft::WRL::ComPtr<ID3D11ComputeShader> cs_scale_;
+  Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> cbuffer_;
+  Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> y_uavs_[kRing];
+  Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uv_uavs_[kRing];
   D3D11_TEXTURE2D_DESC source_{};
+  bool shader_ready_ = false;
+  bool shader_checked_ = false;
+  bool using_shader_ = false;
   uint8_t color_ = 0;
   int width_ = 0, height_ = 0, content_w_ = 0, content_h_ = 0;
   int next_ = 0;

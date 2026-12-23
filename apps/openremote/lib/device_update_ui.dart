@@ -310,8 +310,9 @@ class _SessionUpdateGateState extends State<SessionUpdateGate> {
         generation: _generation,
         notice: coversPicture || text != null
             ? SessionNotice(
-                text ?? s.initConnecting,
+                text ?? s.connectingStatus,
                 coversPicture: coversPicture,
+                opening: text == null,
                 busy: _opening || _requesting || job?.active == true,
                 progress: job?.phase == 'downloading' ? job?.progress : null,
                 actionLabel: localUpdate ? s.checkUpdate : null,

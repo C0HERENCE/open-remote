@@ -269,8 +269,8 @@ class HostSessionControls {
   using Report = std::function<void(flutter::EncodableMap)>;
 
   // [privacy] and [lock_on_end]: this PC's own defaults (设置 › 安全).
-  HostSessionControls(bool privacy, bool lock_on_end, Report report)
-      : lock_on_end_(lock_on_end), report_(std::move(report)) {
+  HostSessionControls(bool privacy, bool lock_on_end, bool can_sas, Report report)
+      : lock_on_end_(lock_on_end), can_sas_(can_sas), report_(std::move(report)) {
     muted_ = SystemSound::Muted().value_or(false);
     if (privacy) SetPrivacy("black");
   }
@@ -283,7 +283,7 @@ class HostSessionControls {
     if (current_muted.has_value()) supports.push_back(EncodableValue("mute"));
     if (volume >= 0) supports.push_back(EncodableValue("volume"));
     if (on_virtual_display_) supports.push_back(EncodableValue("virtual-display"));
-    if (sas::Available()) supports.push_back(EncodableValue("sas"));
+    if (can_sas_) supports.push_back(EncodableValue("sas"));
     return {{EncodableValue("privacy"), EncodableValue(privacy_)},
             {EncodableValue("lockOnEnd"), EncodableValue(lock_on_end_)},
             {EncodableValue("muted"), EncodableValue(current_muted.value_or(muted_))},
@@ -387,6 +387,7 @@ class HostSessionControls {
   PrivacyCurtain curtain_;
   std::string privacy_ = "off";
   bool lock_on_end_ = false;
+  const bool can_sas_;
   bool muted_ = false;
   bool restore_sound_ = true;
   bool virtual_display_ = false;

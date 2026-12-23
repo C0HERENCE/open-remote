@@ -105,6 +105,7 @@ func (g *gapNACK) due() (next time.Time) {
 // take returns the sequence numbers to request now, at most nackMaxTries times
 // each.
 func (g *gapNACK) take(now time.Time) (ask []uint16) {
+	// strategy: V1
 	retry := g.retryInterval
 	if retry < nackInterval {
 		retry = nackInterval

@@ -35,6 +35,8 @@ local notices under About → Licenses and credits. The command
 - [HarmonyOS Sans SC](apps/openremote/assets/legal/HarmonyOS-Sans.txt), Huawei Device Co., Ltd.
   Unmodified font weights bundled with the app under Huawei's own agreement.
   Keep the visible font credit and the agreement. Do not distribute the fonts alone.
+- [Noto Sans SC](apps/openremote/assets/legal/Noto-Sans-SC.txt), Adobe and the Noto project, OFL-1.1.
+  The web client only: two weights cut down by `scripts/make-web-fonts.py`, and Google's slices for rarer characters.
 - [Opus](apps/openremote/assets/legal/Opus.txt), Xiph.Org and contributors, BSD-3-Clause.
   Windows builds 1.5.2 statically. Linux loads the installed library.
 - [OpenH264](apps/openremote/assets/legal/OpenH264.txt), Cisco Systems, BSD-2-Clause.

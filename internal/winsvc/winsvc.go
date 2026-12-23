@@ -10,17 +10,18 @@
 package winsvc
 
 import (
+	"encoding/json"
 	"errors"
-	"regexp"
 )
 
 // Name is the service's stable key in the Windows Service Control Manager.
 const Name = "OpenRemote"
 
 // PipeName is where the app asks the service for a helper.
-const PipeName = `\\.\pipe\openremote-service`
+const legacyPipeName = `\\.\pipe\openremote-service`
+const PipeName = legacyPipeName + "-v2"
 
-// Request is one line from the app: start a helper that serves Desk, turn
+// Request is one line from the app: start a helper in view/control mode, turn
 // the virtual display "on" (Width×Height preferred) or "off", or raise
 // Ctrl+Alt+Del (SAS) for a viewer.
 type Request struct {
@@ -31,20 +32,37 @@ type Request struct {
 	Count   int      `json:"count,omitempty"`
 	Modes   [][2]int `json:"modes,omitempty"`
 	SAS     bool     `json:"sas,omitempty"`
+	Helper  uint32   `json:"helper,omitempty"`
 }
 
-// Reply: the helper's process ID, or why not.
+// The envelope prevents old services from interpreting v2 operations.
+type envelope struct {
+	Version int     `json:"version"`
+	Request Request `json:"request"`
+}
+
+func parseRequest(data []byte) (Request, bool) {
+	var msg envelope
+	if json.Unmarshal(data, &msg) != nil || msg.Version != 2 || !ValidRequest(msg.Request) {
+		return Request{}, false
+	}
+	return msg.Request, true
+}
+
 type Reply struct {
-	PID   uint32 `json:"pid,omitempty"`
-	Error string `json:"error,omitempty"`
+	Version int     `json:"version"`
+	PID     uint32  `json:"pid,omitempty"`
+	Handle  uintptr `json:"handle,omitempty"`
+	Error   string  `json:"error,omitempty"`
 }
-
-var deskPipe = regexp.MustCompile(`^\\\\\.\\pipe\\openremote-desk-[0-9a-f]{16,64}$`)
 
 // ValidRequest: exactly one of a helper, a virtual display change or SAS.
 func ValidRequest(r Request) bool {
 	if r.SAS {
-		return r.Desk == "" && r.Display == "" && r.Width == 0 && r.Height == 0 && r.Count == 0 && len(r.Modes) == 0
+		return r.Helper != 0 && r.Desk == "" && r.Display == "" && r.Width == 0 && r.Height == 0 && r.Count == 0 && len(r.Modes) == 0
+	}
+	if r.Helper != 0 {
+		return false
 	}
 	if r.Display != "" {
 		if r.Desk != "" {
@@ -68,11 +86,8 @@ func ValidRequest(r Request) bool {
 		}
 		return true
 	}
-	return r.Count == 0 && len(r.Modes) == 0 && ValidDeskPipe(r.Desk)
+	return r.Count == 0 && len(r.Modes) == 0 && r.Width == 0 && r.Height == 0 && (r.Desk == "control" || r.Desk == "view")
 }
-
-// ValidDeskPipe accepts the app's per-session pipe names only.
-func ValidDeskPipe(name string) bool { return deskPipe.MatchString(name) }
 
 // ErrUnsupported: not Windows.
 var ErrUnsupported = errors.New("the OpenRemote service runs on Windows only")

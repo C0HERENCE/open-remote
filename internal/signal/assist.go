@@ -41,6 +41,7 @@ var (
 	errAssistDisabled      = errors.New("对方未开启远程协助")
 	errAssistCodeRequired  = errors.New("需要输入设备验证码")
 	errAssistCodeInvalid   = errors.New("设备验证码错误")
+	errAssistFixedLocked   = errors.New("该设备的固定密码输错次数过多，请使用临时验证码，或稍后再试")
 	errFavoriteCodeInvalid = errors.New("收藏的设备验证码已失效，请重新输入")
 )
 
@@ -96,7 +97,16 @@ type assistFailureWindow struct {
 	count       int
 	windowStart time.Time
 	lockedUntil time.Time
+	// strikes counts the locks in a row. Only per-device entries use it.
+	strikes int
 }
+
+const (
+	assistFailureEntries = 4096
+	assistFixedFailures  = 10
+	assistFixedLock      = 10 * time.Minute
+	assistFixedLockMax   = 24 * time.Hour
+)
 
 func normalizeAssistID(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -486,7 +496,7 @@ func (s *AccountStore) rotateAssistTempCodeAfterSession(user, deviceID string, n
 // against (user, deviceID) using code. Returns verified=true when matched by
 // temp code or fixed password; verified=false, nil when allowed without code
 // (caller MUST prompt host user).
-func (s *AccountStore) verifyAssistAccess(user, deviceID, code string, now time.Time) (bool, error) {
+func (s *AccountStore) verifyAssistAccess(user, deviceID, code string, now time.Time, fixedLocked bool) (bool, error) {
 	s.mu.Lock()
 	_, cfg, err := s.loadOrInitAssistConfigLocked(user, deviceID, now)
 	s.mu.Unlock()
@@ -512,6 +522,9 @@ func (s *AccountStore) verifyAssistAccess(user, deviceID, code string, now time.
 	}
 	allowFixed := (cfg.VerifyMode == AssistVerifyTempAndFixed || cfg.VerifyMode == AssistVerifyAllowNoCode) &&
 		len(cfg.FixedSalt) == 16 && len(cfg.FixedHash) == 32
+	if allowFixed && fixedLocked {
+		return false, errAssistFixedLocked
+	}
 	if allowFixed {
 		computed := passwordHash(trimmed, cfg.FixedSalt)
 		if subtle.ConstantTimeCompare(computed, cfg.FixedHash) == 1 {
@@ -631,9 +644,7 @@ func (b *broker) recordAssistFailure(key string, now time.Time) {
 	if b.assistFailures == nil {
 		b.assistFailures = make(map[string]*assistFailureWindow)
 	}
-	if len(b.assistFailures) > 4096 {
-		clear(b.assistFailures)
-	}
+	evictAssistFailure(b.assistFailures, key)
 	w := b.assistFailures[key]
 	if w == nil || now.Sub(w.windowStart) > 5*time.Minute {
 		w = &assistFailureWindow{windowStart: now}
@@ -644,6 +655,61 @@ func (b *broker) recordAssistFailure(key string, now time.Time) {
 		w.lockedUntil = now.Add(2 * time.Minute)
 		w.count = 0
 		w.windowStart = now
+	}
+}
+
+// evictAssistFailure makes room for key by dropping the entry that has been
+// quiet longest. Clearing the map would let a flood lift every lock.
+func evictAssistFailure(failures map[string]*assistFailureWindow, key string) {
+	if _, ok := failures[key]; ok || len(failures) < assistFailureEntries {
+		return
+	}
+	var oldest string
+	var at time.Time
+	for k, w := range failures {
+		last := w.windowStart
+		if w.lockedUntil.After(last) {
+			last = w.lockedUntil
+		}
+		if oldest == "" || last.Before(at) {
+			oldest, at = k, last
+		}
+	}
+	delete(failures, oldest)
+}
+
+// A device's fixed password is chosen by its owner and never rotates, so
+// guesses count across all accounts. Locking only the fixed password keeps the
+// random temporary code usable, and a stranger cannot shut the owner's partners
+// out. Every further lock doubles, up to a day.
+func (b *broker) assistFixedLocked(device string, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	w := b.assistTargets[device]
+	return w != nil && now.Before(w.lockedUntil)
+}
+
+func (b *broker) recordAssistTargetFailure(device string, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.assistTargets == nil {
+		b.assistTargets = make(map[string]*assistFailureWindow)
+	}
+	evictAssistFailure(b.assistTargets, device)
+	w := b.assistTargets[device]
+	if w == nil || now.Sub(w.windowStart) > assistFixedLockMax && now.After(w.lockedUntil) {
+		w = &assistFailureWindow{}
+		b.assistTargets[device] = w
+	}
+	w.windowStart = now
+	w.count++
+	if w.count >= assistFixedFailures {
+		lock := assistFixedLockMax
+		if w.strikes < 8 {
+			lock = min(lock, assistFixedLock<<w.strikes)
+		}
+		w.lockedUntil, w.count = now.Add(lock), 0
+		w.strikes++
 	}
 }
 
@@ -706,13 +772,17 @@ func (b *broker) selectAssistDevice(id identity, msg Message, request joinReques
 			return errors.New("服务正忙，请稍后再试")
 		}
 	}
-	verified, err := b.config.Accounts.verifyAssistAccess(idx.User, idx.DeviceID, code, now)
+	device := idx.User + "/" + idx.DeviceID
+	verified, err := b.config.Accounts.verifyAssistAccess(idx.User, idx.DeviceID, code, now, b.assistFixedLocked(device, now))
 	if err != nil {
 		if errors.Is(err, errAssistCodeInvalid) {
 			b.recordAssistFailure(lockKey, now)
+			b.recordAssistTargetFailure(device, now)
 			if usedFavorite {
 				return errFavoriteCodeInvalid
 			}
+		} else if errors.Is(err, errAssistFixedLocked) {
+			b.recordAssistFailure(lockKey, now)
 		}
 		return err
 	}

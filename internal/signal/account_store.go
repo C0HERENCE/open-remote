@@ -87,8 +87,9 @@ type credentialRecord struct {
 	LockedUntil    int64 `json:"lockedUntil,omitempty"`
 }
 
-// MaxAccounts is how many accounts the server registers.
-const MaxAccounts = 1024
+// DefaultMaxAccounts is how many accounts the server registers unless
+// AccountStore.SetMaxAccounts says otherwise.
+const DefaultMaxAccounts = 1024
 
 type AccountStore struct {
 	directory   string
@@ -97,6 +98,7 @@ type AccountStore struct {
 	auditMu     sync.Mutex
 	auditReadMu sync.Mutex
 	auditDays   int
+	maxAccounts int
 	notifyMu    sync.Mutex
 	ticketMu    sync.Mutex
 	tickets     map[string]*twoFactorTicket
@@ -104,6 +106,10 @@ type AccountStore struct {
 	wallpaperMu      sync.RWMutex
 	wallpaperUploads bool
 }
+
+// SetMaxAccounts changes how many accounts may register. Call it before
+// serving; existing accounts stay when the limit drops below their number.
+func (s *AccountStore) SetMaxAccounts(limit int) { s.maxAccounts = limit }
 
 func OpenAccounts(directory string) (*AccountStore, error) {
 	if directory == "" {
@@ -122,7 +128,7 @@ func OpenAccounts(directory string) (*AccountStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &AccountStore{directory: directory, secretKey: key, tickets: make(map[string]*twoFactorTicket)}
+	store := &AccountStore{directory: directory, secretKey: key, maxAccounts: DefaultMaxAccounts, tickets: make(map[string]*twoFactorTicket)}
 	// A missing, unreadable or malformed preference never grants permission.
 	if data, err := os.ReadFile(store.wallpaperPolicyPath()); err == nil {
 		store.wallpaperUploads = strings.TrimSpace(string(data)) == "true"
@@ -208,7 +214,7 @@ func (s *AccountStore) registerFrom(input Credentials, ip string) error {
 	if err != nil {
 		return err
 	}
-	if countRecords(entries) >= MaxAccounts {
+	if countRecords(entries) >= s.maxAccounts {
 		return errAccountsFull
 	}
 	record.RegistrationIP, record.LastLoginIP = ip, ip

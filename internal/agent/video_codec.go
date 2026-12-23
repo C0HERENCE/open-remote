@@ -290,6 +290,7 @@ func matchingVideoKeyframe(codec string, frame hostio.Frame) bool {
 // Consume the approved session's first independently decodable picture once.
 // For a slow connection, wait for a new keyframe instead of showing stale video.
 func (s *hostSession) takePreparedPicture(now time.Time) *hostio.Frame {
+	// strategy: H1
 	frame := s.preparedPicture
 	s.preparedPicture = nil
 	if frame == nil || !s.connected || s.videoStarted || s.videoCodec != hostio.CodecH265 ||

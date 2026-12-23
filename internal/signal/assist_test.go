@@ -485,10 +485,10 @@ func TestAssistDailyAndManualRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := store.verifyAssistAccess(user, device.ID, first.TempCode, start.Add(24*time.Hour-time.Second)); !ok || err != nil {
+	if ok, err := store.verifyAssistAccess(user, device.ID, first.TempCode, start.Add(24*time.Hour-time.Second), false); !ok || err != nil {
 		t.Fatalf("code expired early: %v", err)
 	}
-	if _, err := store.verifyAssistAccess(user, device.ID, first.TempCode, start.Add(24*time.Hour)); err != errAssistCodeInvalid {
+	if _, err := store.verifyAssistAccess(user, device.ID, first.TempCode, start.Add(24*time.Hour), false); err != errAssistCodeInvalid {
 		t.Fatalf("code did not expire after 24 hours: %v", err)
 	}
 	manual := AssistRefreshManual
@@ -501,14 +501,14 @@ func TestAssistDailyAndManualRefresh(t *testing.T) {
 	if store.rotateAssistTempCodeAfterSession(user, device.ID, now) {
 		t.Fatal("a session rotated a manual code")
 	}
-	if ok, err := store.verifyAssistAccess(user, device.ID, second.TempCode, now); !ok || err != nil {
+	if ok, err := store.verifyAssistAccess(user, device.ID, second.TempCode, now, false); !ok || err != nil {
 		t.Fatalf("manual code expired: %v", err)
 	}
 	third, err := store.refreshAssistTempCode(user, device.ID, now)
 	if err != nil || third.TempCode == second.TempCode {
 		t.Fatalf("manual refresh: %+v, %v", third, err)
 	}
-	if _, err := store.verifyAssistAccess(user, device.ID, second.TempCode, now); err != errAssistCodeInvalid {
+	if _, err := store.verifyAssistAccess(user, device.ID, second.TempCode, now, false); err != errAssistCodeInvalid {
 		t.Fatalf("manual refresh kept the previous code valid: %v", err)
 	}
 }

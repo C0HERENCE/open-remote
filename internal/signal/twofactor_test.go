@@ -361,7 +361,7 @@ func TestAdminConsoleRequiresTwoFactorAndManagesAccounts(t *testing.T) {
 	}
 	var config map[string]any
 	adminRequest(t, server.URL, "GET", "/admin/api/config", admin.Token, 200, &config)
-	if config["maxSession"].(float64) != 3600 || config["accountLimit"].(float64) != MaxAccounts {
+	if config["maxSession"].(float64) != 3600 || config["accountLimit"].(float64) != DefaultMaxAccounts {
 		t.Fatalf("config %+v", config)
 	}
 

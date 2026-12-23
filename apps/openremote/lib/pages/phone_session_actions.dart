@@ -55,15 +55,15 @@ extension _SessionActions on _PhoneSessionPageState {
       return;
     }
     if (_controlGranted == null) {
-      _showToast(S.of(context).sessionSecurityWaitingForControl);
+      _showHint(S.of(context).sessionSecurityWaitingForControl);
       return;
     }
     if (_controlRefusedByHost || _remote?.mode == 'control') {
-      _showToast(S.of(context).switchToControlViewOnly);
+      _showHint(S.of(context).switchToControlViewOnly);
       return;
     }
     if (_phase != RemotePhase.streaming) {
-      _showToast(S.of(context).sessionSecurityDisconnected);
+      _showError(S.of(context).sessionSecurityDisconnected);
       return;
     }
     unawaited(_switchToControl());
@@ -170,7 +170,7 @@ extension _SessionActions on _PhoneSessionPageState {
         }
         if (allowed != true) {
           denied("mic","viewer");
-          _showToast(
+          _showError(
             S.of(context).microphoneError('microphone-permission-denied'),
           );
           return;
@@ -180,11 +180,11 @@ extension _SessionActions on _PhoneSessionPageState {
       waitingForHost = enabled;
     } on PlatformException catch (error) {
       if (mounted && viewer == _viewer) {
-        _showToast(error.message ?? S.of(context).operationUnavailable);
+        _showError(error.message ?? S.of(context).operationUnavailable);
       }
     } on MissingPluginException {
       if (mounted && viewer == _viewer) {
-        _showToast(S.of(context).operationUnavailable);
+        _showError(S.of(context).operationUnavailable);
       }
     } finally {
       if (!waitingForHost &&
@@ -221,7 +221,7 @@ extension _SessionActions on _PhoneSessionPageState {
     } on MissingPluginException {
       // No native window in widget tests.
     } on PlatformException {
-      if (mounted) _showToast(S.of(context).operationUnavailable);
+      if (mounted) _showError(S.of(context).operationUnavailable);
     }
   }
 
@@ -324,11 +324,11 @@ extension _SessionActions on _PhoneSessionPageState {
           'pictureInPicture',
         );
       }
-      if (mounted && ok != true) _showToast(s.operationUnavailable);
+      if (mounted && ok != true) _showError(s.operationUnavailable);
     } on PlatformException catch (error) {
-      if (mounted) _showToast(error.message ?? s.operationUnavailable);
+      if (mounted) _showError(error.message ?? s.operationUnavailable);
     } on MissingPluginException {
-      if (mounted) _showToast(s.operationUnavailable);
+      if (mounted) _showError(s.operationUnavailable);
     }
   }
 
@@ -336,7 +336,7 @@ extension _SessionActions on _PhoneSessionPageState {
     final viewer = _viewer;
     final s = S.of(context);
     if (viewer == null || _videoSize == null) {
-      _showToast(s.noRemoteFrame);
+      _showHint(s.noRemoteFrame);
       return;
     }
     try {
@@ -348,14 +348,14 @@ extension _SessionActions on _PhoneSessionPageState {
       );
     } on PlatformException catch (error) {
       if (mounted) {
-        _showToast(
+        _showError(
           error.code == 'no_frame'
               ? s.noRemoteFrame
               : error.message ?? s.operationUnavailable,
         );
       }
     } on MissingPluginException {
-      if (mounted) _showToast(s.operationUnavailable);
+      if (mounted) _showError(s.operationUnavailable);
     }
   }
 

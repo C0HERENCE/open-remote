@@ -179,6 +179,7 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     // At the display's full refresh rate, let WindowServer pace delivery (.zero)
     // and use an explicit interval only when throttling below display refresh.
     config.minimumFrameInterval = Self.minimumInterval(fps: fps, refresh: refresh)
+    // strategy: H3
     config.queueDepth = 3
     config.showsCursor = showsCursor
     self.config = config
@@ -555,6 +556,7 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
           reportFrameStatsIfDue(lastFresh)
         }
       } else if !videoPaused, raw == SCFrameStatus.idle.rawValue, settled < Self.settleFrames, let image = lastImage {
+        // strategy: H4
         settled += 1
         if hdrConverter == nil { encode(image) }
       }

@@ -14,6 +14,8 @@
 #endif
 #include <windows.h>
 
+#include "remote_service.h"
+
 #include <algorithm>
 #include <cwctype>
 #include <functional>
@@ -46,12 +48,6 @@ inline bool ValidSize(int width, int height) {
 // Asks the service to turn the device on (width×height preferred) or off.
 inline bool Request(bool on, int width, int height, std::string* error, int count = 0,
                     const std::vector<std::pair<int, int>>& modes = {}) {
-  HANDLE service = ::CreateFileW(L"\\\\.\\pipe\\openremote-service", GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                                 OPEN_EXISTING, 0, nullptr);
-  if (service == INVALID_HANDLE_VALUE) {
-    if (error) *error = "service not running";
-    return false;
-  }
   std::string request = std::string("{\"display\":\"") + (on ? "on" : "off") +
                         "\",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) +
                         ",\"count\":" + std::to_string(count);
@@ -68,19 +64,7 @@ inline bool Request(bool on, int width, int height, std::string* error, int coun
     }
     request += "]";
   }
-  request += "}\n";
-  DWORD wrote = 0;
-  std::string reply;
-  if (::WriteFile(service, request.data(), static_cast<DWORD>(request.size()), &wrote, nullptr)) {
-    char buffer[256];
-    DWORD got = 0;
-    while (reply.find('\n') == std::string::npos && ::ReadFile(service, buffer, sizeof(buffer), &got, nullptr) &&
-           got > 0) {
-      reply.append(buffer, got);
-    }
-  }
-  ::CloseHandle(service);
-  // {} on success, {"error": "..."} otherwise.
+  const auto reply = service_pipe::Call(request + "}");
   if (reply.find("\"error\"") != std::string::npos || reply.empty()) {
     if (error) *error = reply.empty() ? "no reply" : reply.substr(0, reply.find('\n'));
     return false;

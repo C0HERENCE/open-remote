@@ -796,16 +796,16 @@ void BgraToNv12(const uint8_t* pixels, int width, int height, uint8_t* nv12) {
             const size_t idx = static_cast<size_t>(y + dy) * width + x + dx;
             const uint8_t* p = pixels + 4 * idx;
             const int b = p[0], g = p[1], r = p[2];
-            luma[idx] = static_cast<uint8_t>(((47 * r + 157 * g + 16 * b + 128) >> 8) + 16);
+            luma[idx] = static_cast<uint8_t>(((11966 * r + 40254 * g + 4064 * b + 32768) >> 16) + 16);
             sr += r;
             sg += g;
             sb += b;
           }
         }
         chroma[static_cast<size_t>(y / 2) * width + x] =
-            static_cast<uint8_t>(((-26 * sr - 87 * sg + 112 * sb + 512) >> 10) + 128);
+            static_cast<uint8_t>(((-6596 * sr - 22188 * sg + 28784 * sb + 131072) >> 18) + 128);
         chroma[static_cast<size_t>(y / 2) * width + x + 1] =
-            static_cast<uint8_t>(((112 * sr - 102 * sg - 10 * sb + 512) >> 10) + 128);
+            static_cast<uint8_t>(((28784 * sr - 26145 * sg - 2639 * sb + 131072) >> 18) + 128);
       }
     }
   });

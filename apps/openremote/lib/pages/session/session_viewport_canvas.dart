@@ -16,6 +16,7 @@ import 'package:openremote_ui/openremote_ui.dart';
 import '../../keyboard.dart';
 import '../../remote_keys.dart';
 import 'session_ipc_protocol.dart';
+import 'session_hint.dart';
 
 typedef StreamInputSender = void Function(String token, Map<String, Object?> input);
 
@@ -363,28 +364,13 @@ class SessionViewportCanvasState extends State<SessionViewportCanvas>
         ? (zh ? '远程处于安全桌面或锁屏状态' : 'Remote desktop is locked or on secure desktop')
         : (zh ? '远程窗口已最小化，恢复后自动继续显示' : 'Remote window is minimized');
     return Center(
-      child: ORGlass.popover(
-        padding: const EdgeInsets.symmetric(
-          horizontal: ORSpace.lg,
-          vertical: ORSpace.md,
+      child: SessionHintCard(
+        leading: Icon(
+          widget.viewport.secureDesktop ? AppIcons.lock : AppIcons.window,
+          size: 16,
+          color: Colors.white,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              widget.viewport.secureDesktop ? AppIcons.lock : AppIcons.window,
-              size: 16,
-              color: context.or.colors.textSecondary,
-            ),
-            const SizedBox(width: ORSpace.sm),
-            Text(
-              label,
-              style: context.or.text.label.copyWith(
-                color: context.or.colors.textPrimary,
-              ),
-            ),
-          ],
-        ),
+        text: label,
       ),
     );
   }

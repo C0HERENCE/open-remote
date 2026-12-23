@@ -16,6 +16,7 @@ import '../pages/account_security.dart';
 import '../pages/login.dart';
 import '../state.dart';
 import '../strings.dart';
+import 'help_feedback.dart';
 import 'settings_dialog.dart';
 import 'update_about_dialogs.dart';
 
@@ -157,6 +158,11 @@ void showAppMenu(BuildContext anchor) {
             onTap: () => after(() => showSettingsDialog(anchor)),
           ),
           const ORMenuDivider(),
+          ORMenuItem(
+            label: s.help,
+            icon: AppIcons.help,
+            onTap: () => after(() => showHelpFeedback(anchor)),
+          ),
           ORMenuItem(
             label: s.about,
             icon: AppIcons.info,

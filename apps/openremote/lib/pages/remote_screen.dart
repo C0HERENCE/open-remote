@@ -25,6 +25,7 @@ import '../logging/session_data.dart' show codecSettings;
 import '../strings.dart';
 import 'session/remote_models.dart';
 import 'session/remote_stats_tracker.dart';
+import 'session/session_hint.dart';
 import 'session/session_protocol.dart';
 import 'session/app_launcher.dart';
 import 'session/assist_code_prompt.dart';
@@ -261,16 +262,19 @@ class RemoteScreenState extends State<RemoteScreen>
   ORNativeBlurController? _nativeBlur;
   bool _nativeBlurActive = false;
 
+  // The kept picture answers for itself until the new viewer has a frame.
+  MultiScreenLayout? get _screens => _held == null ? widget.multiScreen?.merged : _held!.screens;
+  MultiScreenTile? get _tile => _held == null ? widget.multiScreen?.mainTile : _held!.tile;
+  bool _nativeVideoOf(ORRemoteViewer viewer) =>
+      _held?.nativeVideo ?? (viewer.nativeVideo && !_nativeVideoUnavailable);
+
   bool _usesMacNativeVideo(ORRemoteViewer? viewer) {
     if (defaultTargetPlatform != TargetPlatform.macOS || viewer == null) {
       return false;
     }
     if (_video == null && _held == null) return false;
-    if (widget.multiScreen?.merged != null ||
-        widget.multiScreen?.mainTile != null) {
-      return false;
-    }
-    final native = viewer.nativeVideo && !_nativeVideoUnavailable;
+    if (_screens != null || _tile != null) return false;
+    final native = _nativeVideoOf(viewer);
     return (_held?.hdr ?? _showHDR) || native;
   }
 
@@ -742,7 +746,7 @@ class RemoteScreenState extends State<RemoteScreen>
   void _onEvent(Map<String, Object?> e) {
     if (!mounted) return;
     if (_awdlNotice.receive(e)) {
-      _awdlNotice.show(context);
+      _awdlNotice.show(context, overPicture: true);
       return;
     }
     final stats = widget.stats?.value;
@@ -761,7 +765,7 @@ class RemoteScreenState extends State<RemoteScreen>
       SessionControl.event(_controlKey, e);
       final state = e['multiscreen'];
       if (e['error'] is String || state is Map && state['error'] is String) {
-        showOUToast(context, S.of(context).multiScreenUnavailable);
+        showSessionHint(context, S.of(context).multiScreenUnavailable, kind: SessionHintKind.error);
       }
       return;
     }
@@ -775,13 +779,13 @@ class RemoteScreenState extends State<RemoteScreen>
     SessionControl.event(_controlKey, e);
     if (handledWindow) {
       if (e['kind'] == 'window-error' && e['error'] is String) {
-        showOUToast(context, e['error'] as String);
+        showSessionHint(context, e['error'] as String, kind: SessionHintKind.error);
       } else if (e['kind'] == 'window-closed') {
         final name = (e['appName'] as String?)?.isNotEmpty == true
             ? e['appName'] as String
             : ((e['title'] as String?) ?? '');
         if (name.isNotEmpty) {
-          showOUToast(context, S.of(context).windowClosedNotice(name));
+          showSessionHint(context, S.of(context).windowClosedNotice(name));
         }
       }
       return;
@@ -793,7 +797,7 @@ class RemoteScreenState extends State<RemoteScreen>
         _statsTracker.applyRoute(e);
         route = e['route'] as String? ?? route;
       case 'video-adapted':
-        showAdaptationNotice(context, e);
+        showAdaptationNotice(context, e, fixedSize: _requestedStreamFormat?.fixedSize ?? false);
         _stat((s) => applyQualityOrVideoEvent(s, e, updateNative: true));
       case 'quality-ready':
       case 'video-applied':
@@ -819,11 +823,12 @@ class RemoteScreenState extends State<RemoteScreen>
               .copyWith(clearLocalFrameStats: e['kind'] != 'codec-options'),
         );
         if (e['kind'] == 'codec-error') {
-          showOUToast(
+          showSessionHint(
             context,
             _colorChange || e['id'] == 'color-fallback'
                 ? S.of(context).videoColorError
                 : S.of(context).videoCodecError,
+            kind: SessionHintKind.error,
           );
         }
         if (e['kind'] != 'codec-options') _colorChange = false;
@@ -851,7 +856,7 @@ class RemoteScreenState extends State<RemoteScreen>
       case 'mode-error':
         _stat((s) => s.copyWith(pending: false));
         final error = e['error'] as String? ?? S.of(context).remoteFailed;
-        showOUToast(context, error);
+        showSessionHint(context, error, kind: SessionHintKind.error);
       case 'session-state':
         final state = e['session'];
         if (state is Map) {
@@ -882,7 +887,7 @@ class RemoteScreenState extends State<RemoteScreen>
             });
           } else {
             _formatRetries = 0;
-            showOUToast(context, error ?? S.of(context).remoteFailed);
+            showSessionHint(context, error ?? S.of(context).remoteFailed, kind: SessionHintKind.error);
           }
         }
       case 'quality-applied':
@@ -906,7 +911,7 @@ class RemoteScreenState extends State<RemoteScreen>
           break;
         }
         _stat((s) => s.copyWith(bitrate: () => _confirmedBitrate));
-        showOUToast(context, error ?? S.of(context).videoQualityTimeout);
+        showSessionHint(context, error ?? S.of(context).videoQualityTimeout, kind: SessionHintKind.error);
       case 'state':
         switch (e['state']) {
           case 'waiting':
@@ -1017,7 +1022,13 @@ class RemoteScreenState extends State<RemoteScreen>
   void _restart({Duration delay = const Duration(seconds: 1)}) {
     _set(_recovery.active ? RemotePhase.switching : RemotePhase.connecting);
     if (_recovery.active && _video != null && _viewer != null) {
-      _held = RetainedPicture(_viewer!, _video!, _showHDR);
+      _held = RetainedPicture(
+        _viewer!,
+        _video!,
+        _showHDR,
+        nativeVideo: _viewer!.nativeVideo && !_nativeVideoUnavailable,
+        multiScreen: widget.multiScreen,
+      );
     }
     _video = null;
     widget.displays?.reset();
@@ -1103,14 +1114,14 @@ class RemoteScreenState extends State<RemoteScreen>
   }
 
   Widget _pictureOutput(ORRemoteViewer viewer) {
-    if (widget.multiScreen?.merged case final layout?) {
+    if (_screens case final layout?) {
       return MultiScreenPicture(layout: layout, mainTexture: viewer.textureId);
     }
-    if (widget.multiScreen?.mainTile case final tile?) {
+    if (_tile case final tile?) {
       return Texture(textureId:tile.texture ?? viewer.textureId);
     }
     final texture = Texture(textureId: viewer.textureId);
-    final native = viewer.nativeVideo && !_nativeVideoUnavailable;
+    final native = _nativeVideoOf(viewer);
     if (!(_held?.hdr ?? _showHDR) && !native) return texture;
     // SDR and HDR share one native view, so a change between them keeps it.
     return switch (defaultTargetPlatform) {
@@ -1256,22 +1267,14 @@ class RemoteScreenState extends State<RemoteScreen>
                       bottom: 24,
                       child: IgnorePointer(
                         child: Center(
-                          child: DecoratedBox(
+                          child: SessionHintCard(
                             key: _clipboardOverlay,
-                            decoration: BoxDecoration(
-                              color: Colors.black87,
-                              borderRadius: BorderRadius.circular(8),
+                            leading: Icon(
+                              SessionHintKind.error.icon,
+                              size: 16,
+                              color: SessionHintKind.error.color,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
-                              ),
-                              child: Text(
-                                S.of(context).clipboardUnavailable,
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                            ),
+                            text: S.of(context).clipboardUnavailable,
                           ),
                         ),
                       ),

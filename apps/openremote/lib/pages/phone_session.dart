@@ -39,10 +39,12 @@ import 'session/assist_code_prompt.dart';
 import 'session/app_launcher.dart';
 import 'session/network_overlay.dart';
 import 'session/remote_stats_tracker.dart';
+import 'session/session_hint.dart';
 import 'session/session_protocol.dart';
 import 'session/session_diagnostics.dart';
 import 'session/session_clipboard.dart';
 import 'session/session_unlock.dart';
+import 'session/session_chrome.dart' show SessionConnectingCard;
 import 'session/session_connection.dart';
 import 'session/session_preferences.dart';
 import 'session/session_security.dart';
@@ -368,7 +370,7 @@ class _PhoneSessionPageState extends State<PhoneSessionPage>
   bool _resettingKeyboard = false;
   bool _keyboardWasVisible = false;
   final _awdlNotice = AWDLNotice();
-  VoidCallback? _dismissToast;
+  VoidCallback? _dismissHint;
   late final _launcher =
       widget.launcher ?? SessionAppLauncher(initial: widget.remote?.launchApp);
 
@@ -455,7 +457,7 @@ class _PhoneSessionPageState extends State<PhoneSessionPage>
   late final _displays = SessionDisplays(
     preferences: _preferences,
     macHost: _remoteIsMac,
-    onNotice: _showToast,
+    onNotice: _showError,
   );
   final _panel = ValueNotifier(_SessionPanel.controls);
   final _mobileInputs = ValueNotifier(const <String, Object?>{});
@@ -1092,7 +1094,7 @@ class _PhoneSessionPageState extends State<PhoneSessionPage>
     _setImmersive(false);
     unawaited(_setStatusBar(hidden: false));
     _awdlNotice.close();
-    _dismissToast?.call();
+    _dismissHint?.call();
     _zoomIndicatorTimer?.cancel();
     _qualityRetry?.cancel();
     _qualityResponseTimeout?.cancel();
@@ -1146,20 +1148,25 @@ class _PhoneSessionPageState extends State<PhoneSessionPage>
     );
     await Clipboard.setData(ClipboardData(text: report));
     if (mounted) {
-      _showToast(
+      _showHint(
         Localizations.localeOf(context).languageCode == 'zh'
             ? '已复制连接诊断'
             : 'Connection diagnostics copied',
+        kind: SessionHintKind.success,
       );
     }
   }
 
-  VoidCallback? _showToast(String text, [VoidCallback? retry]) {
+  VoidCallback? _showHint(
+    String text, {
+    SessionHintKind kind = SessionHintKind.info,
+    VoidCallback? retry,
+  }) {
     if (!mounted) return null;
-    return _dismissToast = showOUToast(
+    return _dismissHint = showSessionHint(
       context,
       text,
-      surfaceKey: const ValueKey('phone-session-toast'),
+      kind: kind,
       actionLabel: retry == null ? null : S.of(context).retry,
       onAction: retry == null
           ? null
@@ -1168,6 +1175,9 @@ class _PhoneSessionPageState extends State<PhoneSessionPage>
             },
     );
   }
+
+  VoidCallback? _showError(String text, [VoidCallback? retry]) =>
+      _showHint(text, kind: SessionHintKind.error, retry: retry);
 
   ORAccent _accentOf(BuildContext context) {
     final c = context.or.colors;

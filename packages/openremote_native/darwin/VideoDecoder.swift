@@ -57,6 +57,9 @@ final class VideoDecoder {
   private var expectKeyframe = true
   private let colorCodec: String
   private let requireHardware: Bool
+  /// Decode 8-bit 4:2:0 SDR to native NV12 so Metal performs exact BT.709
+  /// conversion instead of VideoToolbox's biased NV12->32BGRA on Apple Silicon.
+  var preferNativeNV12 = false
   private(set) var usingHardware = false
   var isActive: Bool { decoder != nil }
   var hardwareVerified: Bool { requireHardware && decoder != nil }
@@ -246,11 +249,15 @@ final class VideoDecoder {
       guard #available(macOS 10.9, iOS 17, *) else { return }
       acceleration[kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder as String] = true
     }
-    // BGRA IOSurface buffers: what Flutter's texture registry draws directly.
+    // Native NV12 IOSurface buffers when rendered via Metal; BGRA otherwise
+    // (Flutter texture registry / 4:4:4 / iOS).
+    let pixelFormat: OSType = hdr
+      ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+      : (preferNativeNV12 && colorCodec.isEmpty ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA)
     let buffers =
       [
         kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
-        kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
+        kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
         kCVPixelBufferMetalCompatibilityKey as String: true,
       ] as CFDictionary
     var session: VTDecompressionSession?
@@ -271,6 +278,7 @@ final class VideoDecoder {
       VTDecompressionSessionInvalidate(session)
       return
     }
+    // strategy: D1
     VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
     usingHardware = isHW
     format = description

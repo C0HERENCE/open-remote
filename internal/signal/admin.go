@@ -193,7 +193,7 @@ func (b *broker) adminOverview(w http.ResponseWriter, _ *http.Request, _ identit
 	paths := b.overviewPaths(time.Now())
 	b.mu.Unlock()
 	writeJSON(w, 200, map[string]any{
-		"accounts": len(users), "accountLimit": MaxAccounts, "onlineDevices": online, "activeSessions": sessions, "paths": paths,
+		"accounts": len(users), "accountLimit": b.config.Accounts.maxAccounts, "onlineDevices": online, "connections": len(b.connections), "connectionLimit": cap(b.connections), "activeSessions": sessions, "paths": paths,
 		"started": b.started.Unix(), "uptime": int64(time.Since(b.started) / time.Second),
 		"turn": len(b.turnURLs()) > 0, "smtp": b.smtpMode(),
 	})
@@ -246,7 +246,7 @@ func (b *broker) adminConfig(w http.ResponseWriter, _ *http.Request, _ identity)
 	writeJSON(w, 200, map[string]any{
 		"relayOnly": b.config.RelayOnly, "relayDisabled": b.config.RelayDisabled, "relayVideoBitrate": b.config.RelayVideoBitrate,
 		"maxSession": int64(b.config.MaxSession / time.Second), "turnURLs": b.turnURLs(), "stunURLs": b.stunURLs(),
-		"smtp": b.smtpMode(), "accountLimit": MaxAccounts, "deviceLimit": MaxAccountDevices,
+		"smtp": b.smtpMode(), "accountLimit": b.config.Accounts.maxAccounts, "deviceLimit": MaxAccountDevices,
 		"wallpaperUploadEnabled": b.config.Accounts.wallpaperUploadAllowed(),
 		"admins":                 b.config.AdminEmails, "flutterWeb": b.config.FlutterWebDirectory != "", "hostKey": b.config.HostKey != "",
 	})

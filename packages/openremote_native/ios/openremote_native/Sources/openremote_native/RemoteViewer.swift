@@ -99,6 +99,7 @@ final class RemoteVideoTexture: NSObject, FlutterTexture {
       lock.unlock()
       return
     }
+    // strategy: D3
     if fifo {
       pending.append((image, colorShown, .now()))
       if pending.count > 2 { pending.removeFirst() }

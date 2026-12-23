@@ -77,7 +77,7 @@ extension _SessionStage on _PhoneSessionPageState {
                   _remoteIsMac ? const ['ControlLeft', 'ArrowUp'] : const ['MetaLeft', 'Tab'],
                 );
               } else {
-                _showToast(_remoteIsMac ? 'Ctrl + ↑' : 'Win + Tab');
+                _showHint(_remoteIsMac ? 'Ctrl + ↑' : 'Win + Tab');
               }
             }
           : null,
@@ -90,7 +90,7 @@ extension _SessionStage on _PhoneSessionPageState {
               if (_live) {
                 _sendCombo(_remoteIsMac ? const ['F11'] : const ['MetaLeft', 'KeyD']);
               } else {
-                _showToast(_remoteIsMac ? 'F11' : 'Win + D');
+                _showHint(_remoteIsMac ? 'F11' : 'Win + D');
               }
             }
           : null,
@@ -544,7 +544,6 @@ extension _SessionStage on _PhoneSessionPageState {
                                       )
                                     : s.switchingToControl,
                                 delay: Duration.zero,
-                                showSpinner: true,
                               )
                             : const ReconnectOverlay())
                       : AnimatedSwitcher(
@@ -556,7 +555,11 @@ extension _SessionStage on _PhoneSessionPageState {
                         child: !_sessionReady
                             ? _StatusOverlay(
                                 key: ValueKey(
-                                  _connectionCovered ? 'update' : _phase,
+                                  _connectionCovered && notice?.opening != true
+                                      ? 'update'
+                                      : _phase == RemotePhase.failed || _phase == RemotePhase.ended
+                                      ? _phase
+                                      : 'connecting',
                                 ),
                                 deviceName: widget.deviceName,
                                 phase: _phase == RemotePhase.waiting && _remote?.isAssist != true
@@ -564,7 +567,7 @@ extension _SessionStage on _PhoneSessionPageState {
                                     : _phase,
                                 error: _error,
                                 detail: _recovery.detail,
-                                notice: _connectionCovered ? notice : null,
+                                notice: _connectionCovered && notice?.opening != true ? notice : null,
                                 reconnecting: _videoSize != null || widget.connection.generation > 0,
                                 diagnosticsLabel: _diagnostics == null && _phase != RemotePhase.failed
                                     ? null
@@ -591,7 +594,7 @@ extension _SessionStage on _PhoneSessionPageState {
                   top: topOverlay + ORSpace.md,
                   left: leftOverlay + ORSpace.md,
                   right: rightOverlay + ORSpace.md,
-                  child: Center(child: SessionNoticeBanner(notice: notice)),
+                  child: Center(child: SessionNoticeBanner(notice: notice, overPicture: true)),
                 ),
               if (_m.stats && !_inPip && (_sessionReady || _recoveringPicture))
                 Positioned(
@@ -821,7 +824,7 @@ extension _SessionStage on _PhoneSessionPageState {
               activeModifiers: _stickyModifiers,
               onKey: (label, code, isModifier) {
                 if (!_live) {
-                  _showToast(label);
+                  _showHint(label);
                 } else if (isModifier) {
                   _toggleStickyModifier(code);
                 } else {
@@ -863,7 +866,7 @@ extension _SessionStage on _PhoneSessionPageState {
                         )
                       else if (snapshot != null)
                         RawImage(image: snapshot, fit: BoxFit.fill)
-                      else if (_multiScreen.merged case final layout?)
+                      else if ((_held == null ? _multiScreen.merged : _held!.screens) case final layout?)
                         MultiScreenPicture(layout: layout, mainTexture: picture!.textureId)
                       else if (hdr && defaultTargetPlatform == TargetPlatform.iOS)
                         UiKitView(

@@ -96,7 +96,7 @@ extension _RemoteScreenInput on RemoteScreenState {
   }
 
   Rect _picture(Size box) {
-    final v = _held?.size ?? widget.multiScreen?.merged?.bounds.size ?? widget.multiScreen?.mainTile?.bounds.size ?? _video;
+    final v = _held?.pictureSize ?? widget.multiScreen?.merged?.bounds.size ?? widget.multiScreen?.mainTile?.bounds.size ?? _video;
     if (v == null || v.isEmpty) return Offset.zero & box;
     final scale = (box.width / v.width) < (box.height / v.height)
         ? box.width / v.width
@@ -104,10 +104,9 @@ extension _RemoteScreenInput on RemoteScreenState {
     final size = Size(v.width * scale, v.height * scale);
     final rect = Alignment.center.inscribe(size, Offset.zero & box);
     if (defaultTargetPlatform != TargetPlatform.macOS ||
-        _viewer?.nativeVideo != true ||
-        _nativeVideoUnavailable ||
-        widget.multiScreen?.merged != null ||
-        widget.multiScreen?.split == true) {
+        !(_held?.nativeVideo ?? (_viewer?.nativeVideo == true && !_nativeVideoUnavailable)) ||
+        _screens != null ||
+        (_held == null ? widget.multiScreen?.split == true : _tile != null)) {
       return rect;
     }
     // Flutter clips the platform view to this rect. Share the pixel-aligned

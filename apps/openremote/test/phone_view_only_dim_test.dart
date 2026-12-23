@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openremote_app/pages/phone_session.dart';
 import 'package:openremote_app/pages/session/remote_models.dart';
 import 'package:openremote_app/strings.dart';
+import 'package:openremote_app/pages/session/session_hint.dart';
 import 'package:openremote_ui/openremote_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -229,7 +230,7 @@ void main() {
           await tester.pump();
         }
         expect(inputs, isEmpty);
-        expect(find.byKey(const ValueKey('phone-session-toast')), findsNothing);
+        expect(find.byKey(sessionHintKey), findsNothing);
 
         // Open side panel via 操作.
         await tester.tap(dockLabel(s.operations));
@@ -660,7 +661,7 @@ void main() {
           await tester.pump();
         }
         expect(inputs, isEmpty);
-        expect(find.byKey(const ValueKey('phone-session-toast')), findsNothing);
+        expect(find.byKey(sessionHintKey), findsNothing);
 
         await verifyAllPanelsDisabled(hasMicTile: true);
 
@@ -787,7 +788,7 @@ void main() {
           await tester.pump();
         }
         expect(inputs, isEmpty);
-        expect(find.byKey(const ValueKey('phone-session-toast')), findsNothing);
+        expect(find.byKey(sessionHintKey), findsNothing);
 
         // Open bottom sheet and verify view-only dimming, then tap 仅观看 to upgrade to control.
         await tester.tap(dockLabel(s.operations));

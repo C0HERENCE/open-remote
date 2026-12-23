@@ -5,12 +5,12 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:openremote_native/openremote_native.dart';
-import 'package:openremote_ui/openremote_ui.dart';
 
 import '../../strings.dart';
 import 'remote_models.dart';
 import 'remote_stats_tracker.dart';
 import 'session_displays.dart';
+import 'session_hint.dart';
 import 'stream_stall_monitor.dart';
 
 /// Display commands that temporarily change the remote capture pipeline and
@@ -235,38 +235,18 @@ bool requestSessionVideoFormat({
   return true;
 }
 
-void showAdaptationNotice(BuildContext context, Map<String, Object?> event) {
+/// [fixedSize] marks a resolution the user picked. The host then lowers only
+/// the frame rate, so the notice points at the automatic setting.
+void showAdaptationNotice(BuildContext context, Map<String, Object?> event, {bool fixedSize = false}) {
   if (event['adaptationNotice'] != true || !context.mounted) return;
-  final overlay = Overlay.maybeOf(context);
   final height = event['height'];
   final fps = event['fps'];
-  if (overlay == null || height is! int || fps is! int) return;
-  final text = S.of(context).reducedVideo(height, fps);
-  final entry = OverlayEntry(
-    builder: (ctx) => IgnorePointer(
-      child: SafeArea(
-        child: Align(
-          alignment: Alignment.topRight,
-          child: Padding(
-            padding: const EdgeInsets.all(ORSpace.md),
-            child: ORGlass.popover(
-              padding: const EdgeInsets.symmetric(horizontal: ORSpace.md, vertical: ORSpace.sm),
-              child: DefaultTextStyle(
-                style: ctx.or.text.body.copyWith(
-                  color: ctx.or.colors.textPrimary,
-                  decoration: TextDecoration.none,
-                ),
-                child: Text(text),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
+  if (height is! int || fps is! int) return;
+  final s = S.of(context);
+  showSessionHint(
+    context,
+    fixedSize ? s.reducedFrameRate(fps) : s.reducedVideo(height, fps),
+    kind: SessionHintKind.network,
+    tip: fixedSize ? s.tryAutomaticResolution : null,
   );
-  overlay.insert(entry);
-  Future<void>.delayed(const Duration(seconds: 3), () {
-    entry.remove();
-    entry.dispose();
-  });
 }

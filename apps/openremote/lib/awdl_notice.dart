@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'macos_app.dart';
 import 'strings.dart';
+import 'pages/session/session_hint.dart';
 
 /// At most one notice per remote desktop session, including reconnections.
 class AWDLNotice {
@@ -45,16 +46,24 @@ class AWDLNotice {
     return true;
   }
 
-  void show(BuildContext context) {
+  /// [overPicture] uses the style of the remote screen. The main window keeps
+  /// its own toast.
+  void show(BuildContext context, {bool overPicture = false}) {
     if (!pending) return;
     final local = _localRisk;
     final s = S.of(context);
-    _dismiss = showOUToast(
-      context,
-      s.awdlWifiWarning(local: local),
-      actionLabel: s.close,
-      onAction: close,
-    );
+    final risk = s.awdlRisk(local: local);
+    final fix = s.awdlFix(local: local);
+    _dismiss = overPicture
+        ? showSessionHint(
+            context,
+            risk,
+            kind: SessionHintKind.network,
+            tip: fix,
+            actionLabel: s.close,
+            onAction: close,
+          )
+        : showOUToast(context, '$risk\n$fix', actionLabel: s.close, onAction: close);
     if (_dismiss != null) _shownForLocal = local;
   }
 

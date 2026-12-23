@@ -48,6 +48,7 @@ final class VideoEncoder {
   private static func limitBurst(_ session: VTCompressionSession, bitrate: Int) {
     let bytes = max(1, bitrate / 64)
     let limit: [NSNumber] = [NSNumber(value: bytes), NSNumber(value: 0.1)]
+    // strategy: H7
     let status = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits,
                                       value: limit as CFArray)
     if status != noErr {
@@ -123,6 +124,7 @@ final class VideoEncoder {
       kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true
     ]
     if requireHardware { specification[kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String] = true }
+    // strategy: H6
     if lowLatency {
       guard #available(macOS 11.3, *) else { return nil }
       specification[kVTVideoEncoderSpecification_EnableLowLatencyRateControl as String] = true

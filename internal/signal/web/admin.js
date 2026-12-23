@@ -400,6 +400,7 @@ const loaders = {
     const paths = data.paths || {};
     $("#stats").replaceChildren(
       stat("账号数", `${data.accounts} / ${data.accountLimit}`),
+      stat("长连接", `${data.connections} / ${data.connectionLimit}`),
       stat("在线设备", data.onlineDevices),
       stat("进行中会话", data.activeSessions),
       stat("直连会话", paths.direct ?? "—"),
